@@ -10,6 +10,7 @@
 //
 // El DummyCommand garantiza que la app nunca crashea por un tipo no registrado.
 
+import type { StampSink } from '../../core/render/gpu/StampSink';
 import type { ICommand } from './ICommand';
 import type { TimelineEvent } from '../TimelineTypes';
 import type { BrushEngine } from '../../core/render/BrushEngine';
@@ -37,7 +38,7 @@ class DummyCommand implements ICommand {
     }
 
     async loadDataIfNeeded(_storage: StorageManager): Promise<void> { }
-    execute(_ctx: CanvasRenderingContext2D): void { }
+    execute(_sink: StampSink): void { }
     getRawData(): ArrayBuffer | null { return null; }
 }
 

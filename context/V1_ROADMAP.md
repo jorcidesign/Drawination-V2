@@ -5,30 +5,47 @@ Objetivo: Consolidar la V1 Single-Player con rendimiento WebGL2 nativo, lienzo i
 ## Checklist de Pilares V1
 
 1. **Infinite Canvas & Cámara 2D**
-   - [ ] Eliminar límite `1180x1180` en `CanvasEngine`.
-   - [ ] Matriz de vista/proyección en `ViewportManager` conectada directo a shaders WebGL2 (pan, zoom `0.1x–30x`, rotación sin pixelación).
-   - [ ] **Artboard Flotante**: Marco movible y redimensionable (`x, y, width, height`) con presets (`1080x1920`, `1920x1080`, `1180x1180`).
+   - [x] Eliminar límite `1180x1180` en `CanvasEngine`.
+   - [x] Matriz de vista/proyección en `ViewportManager` conectada directo a shaders WebGL2 (pan, zoom `0.1x–30x`, rotación sin pixelación).
+   - [x] **Artboard Flotante**: Marco movible y redimensionable (`x, y, width, height`) con presets (`1080x1920`, `1920x1080`, `1180x1180`).
 
 2. **Migración a WebGL2 Nativo (Preservando `BrushEngine`)**
-   - [ ] Backend `WebGL2Renderer` con FBOs por capa + `liveStrokeFBO`.
-   - [ ] Instanced Stamp Rendering + Fragment Shaders para los 8 perfiles actuales (`airbrush`, `charcoal`, `ink`, `hard-round`, `paint`, `fill`, `basic`, `stylized`).
-   - [ ] Viewport culling usando `SpatialHashGrid`.
+   - [x] Backend `WebGL2Renderer` con FBOs por capa + `liveStrokeFBO`.
+   - [x] Instanced Stamp Rendering + Fragment Shaders para los 8 perfiles actuales (`airbrush`, `charcoal`, `ink`, `hard-round`, `paint`, `fill`, `basic`, `stylized`).
+   - [x] Viewport culling usando `SpatialHashGrid`.
 
 3. **Transform Handle Mejorado + Nudge Vectorial**
-   - [ ] Handles en espacio de pantalla (tamaño constante independiente del zoom) en `TransformHandleTool`.
-   - [ ] Nueva herramienta **Empuje / Nudge** (`NudgeTool` + `NudgeCommand`) con deformación vectorial por radio y Undo/Redo completo.
+   - [x] Handles en espacio de pantalla (tamaño constante independiente del zoom) en `TransformHandleTool`.
+   - [x] Nueva herramienta **Empuje / Nudge** (`NudgeTool` + `NudgeCommand`) con deformación vectorial por radio y Undo/Redo completo.
 
 4. **Color Picker & Eyedropper Custom**
-   - [ ] Cuentagotas custom leyendo píxeles del framebuffer compuesto (`gl.readPixels`), sin depender de `window.EyeDropper` (100% compatible con Linux/Wayland).
+   - [x] Cuentagotas custom leyendo píxeles del framebuffer compuesto (`gl.readPixels`), sin depender de `window.EyeDropper` (100% compatible con Linux/Wayland).
    - [ ] Refinamiento de `ColorPanel.ts`.
 
 5. **Soporte de Imágenes (Moodboard)**
-   - [ ] Importar imágenes (Drag & Drop, Ctrl+V, selector) almacenadas en IndexedDB (`StorageManager`).
-   - [ ] Renderizado como texturas WebGL2, selección con `LassoTool` y transformación con `TransformHandleTool`.
+   - [x] Importar imágenes (Drag & Drop, Ctrl+V, selector) almacenadas en IndexedDB (`StorageManager`).
+   - [x] Renderizado como texturas WebGL2, selección con `LassoTool` y transformación con `TransformHandleTool`.
 
 6. **Soporte de Capas Dinámicas**
-   - [ ] Gestión de FBOs por capa en `LayerManager`, respetando `layerOrder`, `opacity` y `visible`.
+   - [x] Gestión de FBOs por capa en `LayerManager`, respetando `layerOrder`, `opacity` y `visible`.
 
 7. **Visor y Exportador de Timelapse Dual**
-   - [ ] **Reproducción en vivo** sobre el Infinite Canvas bloqueando trazos mientras `isPlaying === true`.
-   - [ ] **Exportación de Video** usando el `FloatingArtboard` como cámara de recorte/encuadre.
+   - [x] **Reproducción en vivo** sobre el Infinite Canvas bloqueando trazos mientras `isPlaying === true`.
+   - [x] **Exportación de Video** usando el `FloatingArtboard` como cámara de recorte/encuadre.
+
+## Estado de implementación (2026-11-14, rama `feat/v1-webgl-migration`)
+Implementado y compilando (`npm run build` OK); arranque verificado en Firefox headless sin errores.
+**Pendiente de prueba interactiva en navegador** (dibujo, transform, nudge, imágenes, timelapse, export).
+
+- Núcleo GPU: `src/core/render/gpu/` (`StrokeGeometry`, `Scene`, `GeometryCache`, `WebGL2Renderer`, `shaders.ts`), `src/core/gl/GLUtils.ts`, `src/core/math/Mat2D.ts`.
+- Lienzo infinito + Artboard: `CanvasEngine`, `ViewportManager.fitRect`, `core/engine/Artboard.ts`, `tools/interaction/ArtboardTool.ts` (tecla `A`).
+- Herramientas: `LiveStrokeSession` (lápiz/borrador), `LassoTool`, `TransformHandleTool` (selección flotante), `MoveTool` (TRANSFORM de la capa), `VectorEraserTool`, `NudgeTool` (tecla `N`, radio `[`/`]`), `EyedropperTool` (tecla `I`, lupa con `gl.readPixels`).
+- Moodboard: `core/images/ImageImporter.ts` (botón, Drag & Drop, Ctrl+V), eventos `IMAGE`.
+- Timelapse Dual: `history/timelapse/TimelapseSequence.ts` (prefijos del spine), `TimelapseViewer` (en vivo), `ExportManager` (PNG/video por Artboard).
+
+### Limitaciones conocidas
+- Duplicar (`SELECTION_DUPLICATE`) aún no clona imágenes (sólo trazos).
+- `CanvasEngine.preloadImages` usa sondeo; conviene sustituirlo por promesas del renderer.
+- El preview del Nudge reconstruye la `Scene` por frame (O(n)); suficiente para V1, optimizable con overrides en el motor.
+- `ColorPanel.ts` sin refinar.
+

@@ -8,4 +8,7 @@ import './interaction/MoveTool';
 import './interaction/LassoTool';
 import './interaction/transform/TransformHandleTool';
 import './draw/VectorEraserTool';
+import './draw/NudgeTool';
+import './interaction/EyedropperTool';
+import './interaction/ArtboardTool';
 import './interaction/BackgroundTool'; // <--- AÑADIDO

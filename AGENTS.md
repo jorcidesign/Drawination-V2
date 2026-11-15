@@ -22,3 +22,4 @@ Guía operativa para agentes de código y colaboradores trabajando en **Drawinat
 - `context/ARCHITECTURE.md` — Mapa de módulos actuales y arquitectura objetivo.
 - `context/ALGORITHMS.md` — Detalle de algoritmos actuales y patrones inspirados en Concepts.
 - `context/V1_ROADMAP.md` — Requerimientos y fases de la migración V1 (WebGL2 + Infinite Canvas).
+- **Binarios de Concepts (Reverse Engineering)**: Extraídos en `/tmp/concepts_ref/x64/` (`TopHatch.Concepts.Core.dll`, `TopHatch_Concepts_Core.winmd`, fuente `/home/jorge/Downloads/concepts_win_standalone_installer.msixbundle`). Úsalos para inspeccionar símbolos/patrones de `SelectionTransform`, *Nudge*, *Stamp Rendering / Grain Shaders*, `TreeStrokeSet` y *Tile Exports*.

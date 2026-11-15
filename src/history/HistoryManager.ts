@@ -10,7 +10,7 @@ import { CacheManager } from './CacheManager';
 import { CommandFactory } from './commands/CommandFactory';
 import { DiagnosticsService } from './DiagnosticsService';
 import { computeTimelineState } from './computeTimelineState';
-import type { TimelineEvent, TimelineState, ActionType, LayerAction } from './TimelineTypes';
+import type { TimelineEvent, TimelineState, ActionType, LayerAction, NudgePayload } from './TimelineTypes';
 
 export type { ActionType, TimelineEvent };
 
@@ -291,6 +291,47 @@ export class HistoryManager {
         return event;
     }
 
+    /**
+     * Empuje vectorial: registra los puntos deformados de los trazos afectados.
+     * Los datos originales no se tocan; computeTimelineState aplica los overrides.
+     */
+    public commitNudge(payloads: NudgePayload[], layerIndex: number): TimelineEvent {
+        const startTime = performance.now();
+        const event: TimelineEvent = {
+            id: crypto.randomUUID(), type: 'NUDGE',
+            toolId: 'nudge', profileId: 'system',
+            layerIndex,
+            color: '', size: 0, opacity: 1,
+            timestamp: Date.now(), data: null,
+            targetIds: payloads.map(p => p.id),
+            nudgePayloads: payloads,
+            isSaved: false,
+        };
+        this.push(event);
+        this.rebuildSpatialGrid();
+        DiagnosticsService.logEvent(event);
+        DiagnosticsService.printMetrics(performance.now() - startTime, this, this.cacheManager);
+        return event;
+    }
+
+    /** Moodboard: inserta una imagen como ítem del lienzo en la capa activa. */
+    public commitImage(blob: Blob, width: number, height: number, x: number, y: number, name = ''): TimelineEvent {
+        const event: TimelineEvent = {
+            id: crypto.randomUUID(), type: 'IMAGE',
+            toolId: 'image', profileId: 'system',
+            layerIndex: this.engine.activeLayerIndex,
+            color: '', size: 0, opacity: 1,
+            timestamp: Date.now(), data: null,
+            bbox: { minX: x, minY: y, maxX: x + width, maxY: y + height },
+            imageBlob: blob, imageWidth: width, imageHeight: height, imageName: name,
+            isSaved: false,
+        };
+        this.push(event);
+        this.spatialGrid.insert(event.id, event.bbox!);
+        DiagnosticsService.logEvent(event);
+        return event;
+    }
+
     public commitLayerAction(type: LayerAction, layerIndex: number, extraPayload: Partial<TimelineEvent> = {}): TimelineEvent {
         const event: TimelineEvent = {
             id: crypto.randomUUID(), type,
@@ -306,10 +347,14 @@ export class HistoryManager {
 
     public rebuildSpatialGrid(): void {
         this.spatialGrid.clear();
-        const { active, transforms } = this.getState();
+        const { active, transforms, dataOverrides } = this.getState();
 
-        for (const event of active) {
-            if (!event.bbox || (event.type !== 'STROKE' && event.type !== 'ERASE')) continue;
+        for (const sourceEvent of active) {
+            if (sourceEvent.type !== 'STROKE' && sourceEvent.type !== 'ERASE' && sourceEvent.type !== 'IMAGE') continue;
+            // NUDGE: la bbox vigente es la de los puntos deformados
+            const overrideBbox = dataOverrides.get(sourceEvent.id)?.bbox;
+            const event = overrideBbox ? { ...sourceEvent, bbox: overrideBbox } : sourceEvent;
+            if (!event.bbox) continue;
 
             const t = transforms.get(event.id);
             if (t && (t.e !== 0 || t.f !== 0 || t.a !== 1 || t.b !== 0)) {
@@ -345,15 +390,16 @@ export class HistoryManager {
     }
 
     public getBboxForIds(ids: string[]): BoundingBox | null {
-        const { active, transforms } = this.getState();
+        const { active, transforms, dataOverrides } = this.getState();
         let gMinX = Infinity, gMinY = Infinity, gMaxX = -Infinity, gMaxY = -Infinity;
 
         for (const id of ids) {
             const ev = active.find(e => e.id === id);
-            if (!ev?.bbox) continue;
+            const bbox = dataOverrides.get(id)?.bbox ?? ev?.bbox;
+            if (!bbox) continue;
 
             const t = transforms.get(id) ?? new DOMMatrix();
-            const { minX, minY, maxX, maxY } = ev.bbox;
+            const { minX, minY, maxX, maxY } = bbox;
             const pts = [
                 { x: minX * t.a + minY * t.c + t.e, y: minX * t.b + minY * t.d + t.f },
                 { x: maxX * t.a + minY * t.c + t.e, y: maxX * t.b + minY * t.d + t.f },

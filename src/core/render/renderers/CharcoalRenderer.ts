@@ -11,10 +11,11 @@
 //    probabilidad de que el pigmento agarre, no su opacidad lineal.
 
 import type { IBrushRenderer } from './IBrushRenderer';
+import { WeightedStabilizer } from './IBrushRenderer';
+import type { StampSink, TipSource } from '../gpu/StampSink';
 import type { IBrushProfile } from '../profiles/IBrushProfile';
 import type { BasePoint } from '../../../input/InputManager';
 import { ValueNoise2D } from '../../math/ValueNoise2D';
-import type { StrokePoint } from '../../io/BinarySerializer';
 import { BezierEasing } from '../../math/BezierEasing';
 class SeededRNG {
     private s: number;
@@ -47,7 +48,8 @@ export class CharcoalRenderer implements IBrushRenderer {
     private currentAngle: number = 0;
 
     // === Buffer para la estabilización del trazo ===
-    private inputBuffer: BasePoint[] = [];
+    private stabilizer = new WeightedStabilizer();
+    private tipKey = '';
 
     constructor() {
         this.tipCanvas = document.createElement('canvas');
@@ -89,6 +91,7 @@ export class CharcoalRenderer implements IBrushRenderer {
         this.lastColor = color;
         this.lastSize = profile.baseSize;
         this.lastAspect = aspect;
+        this.tipKey = `charcoal|${color}|${profile.baseSize}|${aspect}`;
 
         const rectH = profile.baseSize;
         const rectW = Math.max(2, profile.baseSize * aspect);
@@ -173,7 +176,7 @@ export class CharcoalRenderer implements IBrushRenderer {
 
     // === Inicializamos el buffer y el rodillo al empezar a dibujar ===
     public beginStroke(_profile: IBrushProfile, _color: string, startPt: BasePoint): void {
-        this.inputBuffer = [startPt];
+        this.stabilizer.reset(startPt);
         this.lastX = startPt.x;
         this.lastY = startPt.y;
         this.currentAngle = 0;
@@ -181,39 +184,13 @@ export class CharcoalRenderer implements IBrushRenderer {
 
     // === EL ESTABILIZADOR PONDERADO ===
     public transformInput(profile: IBrushProfile, data: BasePoint): BasePoint {
-        const windowSize = profile.physics?.stabilizerWindow ?? 8;
-
-        if (windowSize <= 1) return data;
-
-        this.inputBuffer.push(data);
-        if (this.inputBuffer.length > windowSize) {
-            this.inputBuffer.shift();
-        }
-
-        let totalWeight = 0;
-        let weightedX = 0;
-        let weightedY = 0;
-        let weightedP = 0;
-
-        for (let i = 0; i < this.inputBuffer.length; i++) {
-            const weight = Math.pow(2, i);
-            totalWeight += weight;
-            weightedX += this.inputBuffer[i].x * weight;
-            weightedY += this.inputBuffer[i].y * weight;
-            weightedP += this.inputBuffer[i].pressure * weight;
-        }
-
-        return {
-            x: weightedX / totalWeight,
-            y: weightedY / totalWeight,
-            pressure: weightedP / totalWeight
-        };
+        return this.stabilizer.apply(profile.physics?.stabilizerWindow ?? 8, data);
     }
 
     public stamp(
-        ctx: CanvasRenderingContext2D,
+        sink: StampSink,
         profile: IBrushProfile,
-        color: string,
+        _color: string,
         x: number,
         y: number,
         rawPressure: number // Cambiado a rawPressure por claridad
@@ -269,29 +246,16 @@ export class CharcoalRenderer implements IBrushRenderer {
         const half = tipSize / 2;
         const sizeRatio = finalSize / profile.baseSize;
 
-        ctx.save();
-        ctx.globalAlpha = stampOpacity;
-
         // Simulamos la presión sobre la cara plana del carbón ensanchándolo ligeramente
         const widthScale = 1 + (rawPressure - 0.5) * 0.3;
 
-        ctx.translate(x, y);
-        ctx.rotate(this.currentAngle); // Giramos la punta hacia la dirección del trazo
-        ctx.scale(widthScale, 1);
-
-        ctx.drawImage(
-            this.tipCanvas,
-            -half * sizeRatio,
-            -half * sizeRatio,
-            tipSize * sizeRatio,
-            tipSize * sizeRatio
-        );
-
-        ctx.restore();
+        // translate → rotate(rodillo) → scale(widthScale, 1) ≡ quad orientado no uniforme
+        const tip: TipSource = { key: this.tipKey, canvas: this.tipCanvas };
+        sink.tip(tip, x, y, half * sizeRatio * widthScale, half * sizeRatio, this.currentAngle, stampOpacity);
     }
     // === Limpiamos el buffer y el rodillo al levantar el lápiz ===
     public endStroke(): void {
-        this.inputBuffer = [];
+        this.stabilizer.reset();
         this.lastX = null;
         this.lastY = null;
     }
@@ -315,19 +279,5 @@ export class CharcoalRenderer implements IBrushRenderer {
         ctx.lineTo(x, y + r);
         ctx.arcTo(x, y, x + r, y, r);
         ctx.closePath();
-    }
-
-    public rebuildStroke(ctx: CanvasRenderingContext2D, profile: IBrushProfile, color: string, points: StrokePoint[], helpers: any): void {
-        const offCtx = helpers.getOffscreenCanvas(ctx.canvas.width, ctx.canvas.height);
-
-        helpers.simulateDrawing(offCtx);
-
-        ctx.save();
-        ctx.globalAlpha = 1.0;
-        ctx.globalCompositeOperation = 'source-over';
-        ctx.drawImage(offCtx.canvas, 0, 0);
-        ctx.restore();
-
-        offCtx.clearRect(0, 0, offCtx.canvas.width, offCtx.canvas.height);
     }
 }

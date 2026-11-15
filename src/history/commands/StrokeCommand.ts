@@ -1,5 +1,6 @@
 // src/history/commands/StrokeCommand.ts
 import type { ICommand } from './ICommand';
+import type { StampSink } from '../../core/render/gpu/StampSink';
 import type { TimelineEvent } from '../TimelineTypes';
 import type { StorageManager } from '../../storage/StorageManager';
 import { BinarySerializer } from '../../core/io/BinarySerializer';
@@ -25,30 +26,14 @@ export class StrokeCommand implements ICommand {
         if (!this.event.data) this.event.data = await storage.loadEventData(this.id);
     }
 
-    public execute(ctx: CanvasRenderingContext2D): void {
+    public execute(sink: StampSink): void {
         if (!this.event.data) return;
 
-        // 🚀 BATALLA 1 (MEMOIZACIÓN): Caché de RAM. 
-        // Descomprimir un binario toma ~2ms. Cachearlo evita que un Ctrl+Z
-        // masivo conmute todo el CPU del hilo principal.
         if (!this.event.decodedPoints) {
             this.event.decodedPoints = BinarySerializer.decode(this.event.data);
         }
-        const pts = this.event.decodedPoints;
-
-        ctx.save();
-        if (this.transform) {
-            ctx.transform(
-                this.transform[0], this.transform[1],
-                this.transform[2], this.transform[3],
-                this.transform[4], this.transform[5]
-            );
-        }
-
         const historicalProfile = ProfileRegistry[this.event.profileId] || this.brush.profile;
-        this.brush.reproduceStroke(ctx, historicalProfile, this.event.color, this.event.size, this.event.opacity, pts);
-
-        ctx.restore();
+        this.brush.reproduceStroke(sink, historicalProfile, this.event.color, this.event.size, this.event.opacity, this.event.decodedPoints);
     }
 
     public getRawData(): ArrayBuffer | null { return this.event.data; }

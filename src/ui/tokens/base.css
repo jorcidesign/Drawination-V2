@@ -57,16 +57,8 @@ body {
     overflow: hidden !important;
 }
 
-/* El transformContainer es el "papel".
-   El color de fondo lo setea CanvasEngine en el constructor via style inline,
-   y WorkspaceController lo actualiza cuando cambia el color del proyecto.
-   El CSS NO toca background aquí — JS tiene control total. */
-#drawination-engine>div {
-    box-shadow: 0 0 0 1px rgba(255, 255, 255, .07), 0 32px 80px rgba(0, 0, 0, .8) !important;
-}
-
-/* Las capas físicas llenan el transformContainer */
-.drawination-layer {
-    width: 100% !important;
-    height: 100% !important;
+/* V1 (WebGL2): un canvas GL a pantalla completa + overlay 2D.
+   El "papel" es el Artboard Flotante, dibujado por el motor en el overlay. */
+#drawination-engine>canvas {
+    display: block;
 }

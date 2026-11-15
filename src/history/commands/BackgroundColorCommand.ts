@@ -4,6 +4,7 @@
 // No dibuja nada — el color de fondo es CSS puro en el transformContainer.
 // onAfterUndo / onAfterRedo re-aplican el color derivado del estado actual.
 
+import type { StampSink } from '../../core/render/gpu/StampSink';
 import type { ICommand, CommandContext } from './ICommand';
 import type { TimelineEvent } from '../TimelineTypes';
 import type { StorageManager } from '../../storage/StorageManager';
@@ -24,7 +25,7 @@ export class BackgroundColorCommand implements ICommand {
     public get bbox(): BoundingBox | undefined { return undefined; }
 
     public async loadDataIfNeeded(_storage: StorageManager): Promise<void> { }
-    public execute(_ctx: CanvasRenderingContext2D): void { }
+    public execute(_sink: StampSink): void { }
     public getRawData(): ArrayBuffer | null { return null; }
 
     // Después de undo/redo — re-aplicar el color derivado del estado del timeline

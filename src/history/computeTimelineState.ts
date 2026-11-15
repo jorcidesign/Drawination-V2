@@ -1,6 +1,6 @@
 // src/history/computeTimelineState.ts
-import type { TimelineEvent, TimelineState, LayerState } from './TimelineTypes';
-import { isTransformEvent, isHideEvent, isDuplicateGroupEvent } from './TimelineTypes';
+import type { TimelineEvent, TimelineState, LayerState, DataOverride } from './TimelineTypes';
+import { isTransformEvent, isHideEvent, isDuplicateGroupEvent, isNudgeEvent } from './TimelineTypes';
 
 const MAX_LAYERS = 10;
 export const DEFAULT_BACKGROUND_COLOR = '#FAFAFA';
@@ -34,6 +34,7 @@ export function computeTimelineState(timeline: TimelineEvent[]): TimelineState {
     const hiddenIds = new Set<string>();
     const layersState = new Map<number, LayerState>();
     const layerRoute = new Map<number, number>();
+    const dataOverrides = new Map<string, DataOverride>();
 
     const createdLayers = new Set<number>([0]);
     let layerOrder = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
@@ -49,6 +50,17 @@ export function computeTimelineState(timeline: TimelineEvent[]): TimelineState {
         switch (ev.type) {
             case 'STROKE': case 'ERASE': case 'FILL':
                 active.push(ev); break;
+
+            case 'IMAGE':
+                active.push(ev); break;
+
+            case 'NUDGE':
+                if (isNudgeEvent(ev)) {
+                    for (const p of ev.nudgePayloads) {
+                        dataOverrides.set(p.id, { data: p.data, bbox: p.bbox, sourceEventId: ev.id });
+                    }
+                }
+                break;
 
             // ── DUPLICATE_GROUP atómico ───────────────────────────────────
             // Genera eventos sintéticos en active[] para que el rebuild los dibuje.
@@ -201,6 +213,6 @@ export function computeTimelineState(timeline: TimelineEvent[]): TimelineState {
     return {
         spine, active, transforms, hiddenIds,
         layersState, layerRoute, derivedActiveLayerIndex,
-        undone, backgroundColor, createdLayers, layerOrder
+        undone, backgroundColor, createdLayers, layerOrder, dataOverrides
     };
 }
