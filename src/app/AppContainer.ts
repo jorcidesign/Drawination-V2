@@ -4,7 +4,6 @@ import { EventBus } from '../input/EventBus';
 import { StorageManager } from '../storage/StorageManager';
 import { CacheManager } from '../history/CacheManager';
 import { HistoryManager } from '../history/HistoryManager';
-import { CheckpointManager } from '../history/CheckpointManager';
 import { InputManager } from '../input/InputManager';
 import { ShortcutManager } from '../input/ShortcutManager';
 import { ViewportManager } from '../core/camera/ViewportManager';
@@ -17,6 +16,7 @@ import { ToolManager } from '../tools/core/ToolManager';
 import { UndoRedoController } from '../history/UndoRedoController';
 import { WorkspaceController } from './WorkspaceController';
 import { LayerManager } from '../core/engine/LayerManager';
+import { ImageImporter } from '../core/images/ImageImporter';
 import { NewProjectModal, CANVAS_PRESETS } from '../ui/panels/NewProjectModal';
 import '../ui/tokens/design-tokens.css';
 import '../ui/tokens/base.css';
@@ -49,7 +49,6 @@ export class AppContainer {
     public eventBus: EventBus;
     public storage: StorageManager;
     public cache: CacheManager;
-    public checkpoint: CheckpointManager;
     public engine: CanvasEngine;
     public viewport: ViewportManager;
     public input: InputManager;
@@ -63,11 +62,13 @@ export class AppContainer {
     public toolManager: ToolManager;
     public workspaceController: WorkspaceController;
     public layerManager: LayerManager;
+    public imageImporter: ImageImporter;
     public newProjectModal: NewProjectModal;
 
     constructor(containerEl: HTMLElement) {
         const { width, height } = getSavedCanvasSize();
 
+        // Motor WebGL2 a pantalla completa (lienzo infinito + artboard flotante)
         this.engine = new CanvasEngine(width, height);
         containerEl.appendChild(this.engine.container);
 
@@ -75,14 +76,14 @@ export class AppContainer {
         this.storage = new StorageManager();
         this.shortcuts = new ShortcutManager();
         this.selection = new SelectionManager();
-        this.cache = new CacheManager(width, height);
-        this.checkpoint = new CheckpointManager();
+        this.cache = new CacheManager();
 
-        this.viewport = new ViewportManager(this.engine.transformContainer);
+        this.viewport = new ViewportManager();
         this.viewport.setEventBus(this.eventBus);
+        this.engine.attachViewport(this.viewport);
 
         requestAnimationFrame(() => {
-            this.viewport.reset(width, height);
+            this.viewport.fitRect(this.engine.artboard.rect);
         });
 
         this.input = new InputManager(this.engine.container);
@@ -100,15 +101,15 @@ export class AppContainer {
             this.history,
             this.storage,
             this.selection,
-            this.checkpoint,
         );
 
         this.timelapseViewer = new TimelapseViewer(
             this.engine,
             this.history,
-            this.activeBrush,
             this.storage,
             this.rebuilder,
+            this.viewport,
+            this.eventBus,
         );
 
         this.newProjectModal = new NewProjectModal(
@@ -150,6 +151,15 @@ export class AppContainer {
 
         this.toolManager.setDefaultTool('pencil');
 
+        this.imageImporter = new ImageImporter(
+            this.engine,
+            this.viewport,
+            this.history,
+            this.storage,
+            this.rebuilder,
+            this.eventBus,
+        );
+
         this.workspaceController = new WorkspaceController(
             this.engine,
             this.input,
@@ -164,52 +174,26 @@ export class AppContainer {
             this.rebuilder,
             this.toolManager,
             this.undoRedoController,
-            this.checkpoint,
             this.newProjectModal,
             saveCanvasSize,
         );
     }
 
     public async start() {
-        await Promise.all([
-            this.storage.init(),
-            this.checkpoint.init(),
-        ]);
+        await this.storage.init();
 
         const savedTimeline = await this.storage.loadTimeline();
-        if (savedTimeline.length === 0) return;
+        if (savedTimeline.length === 0) {
+            this.rebuilder.syncSceneNow();
+            return;
+        }
 
         this.history.timeline = savedTimeline;
         this.history.rebuildSpatialGrid();
 
-        const { spine } = this.history.getState();
-
-        if (spine.length > 0) {
-            const lastSpineEvent = spine[spine.length - 1];
-
-            const checkpointBitmaps = await this.checkpoint.tryRestore(
-                lastSpineEvent.id,
-                spine.length
-            );
-
-            if (checkpointBitmaps) {
-                for (const [index, bmp] of checkpointBitmaps.entries()) {
-                    this.engine.getLayerContext(index).drawImage(bmp, 0, 0);
-                }
-
-                const activeCommands = this.history.getActiveCommands(this.activeBrush);
-                if (activeCommands.length > 0) {
-                    const lastCmd = activeCommands[activeCommands.length - 1];
-                    await this.history.cacheManager.bake(lastCmd.id, this.engine, false);
-                }
-
-                this.eventBus.emit('SYNC_LAYERS_CSS');
-                console.info(`[AppContainer] ⚡ Checkpoint restaurado. ${spine.length} eventos activos.`);
-                return;
-            }
-        }
-
-        console.info(`[AppContainer] 🔄 Rebuild completo. Timeline: ${savedTimeline.length} eventos.`);
+        // V1: no hay checkpoints raster. La escena se sincroniza y los datos de
+        // los trazos visibles se cargan desde IndexedDB bajo demanda (culling).
+        console.info(`[AppContainer] 🔄 Escena WebGL2. Timeline: ${savedTimeline.length} eventos.`);
         await this.rebuilder.rebuild(this.activeBrush);
     }
 }

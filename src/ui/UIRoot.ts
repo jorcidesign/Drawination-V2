@@ -26,7 +26,7 @@ export class UIRoot {
     private colorPanel: ColorPanel; // <-- DECLARAR
     private layerPanel: LayerPanel; // <-- DECLARAR
     private menuPanel: MenuPanel;
-    private panelManager: PanelManager;
+    public readonly panelManager: PanelManager;
 
     constructor(eventBus: EventBus) {
         this.eventBus = eventBus;

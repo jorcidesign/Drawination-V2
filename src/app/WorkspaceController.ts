@@ -13,7 +13,6 @@ import type { SelectionManager } from '../core/selection/SelectionManager';
 import type { CanvasRebuilder } from '../core/render/CanvasRebuilder';
 import type { ToolManager } from '../tools/core/ToolManager';
 import type { UndoRedoController } from '../history/UndoRedoController';
-import type { CheckpointManager } from '../history/CheckpointManager';
 import type { NewProjectModal } from '../ui/panels/NewProjectModal';
 
 import { PencilProfile } from '../core/render/profiles/PencilProfiles';
@@ -26,6 +25,7 @@ import { CharcoalProfile } from '../core/render/profiles/CharcoalProfile';
 import { StylizedProfile } from '../core/render/profiles/StylizedProfile';
 import { ExportManager } from '../export/ExportManager';
 import { DEFAULT_BACKGROUND_COLOR } from '../history/computeTimelineState';
+import { BinarySerializer } from '../core/io/BinarySerializer';
 
 export class WorkspaceController {
     private engine: CanvasEngine;
@@ -41,7 +41,6 @@ export class WorkspaceController {
     private rebuilder: CanvasRebuilder;
     private toolManager: ToolManager;
     private undoRedoController: UndoRedoController;
-    private checkpoint: CheckpointManager | null;
     private newProjectModal: NewProjectModal;
     private saveCanvasSize: (w: number, h: number) => void;
     private exportManager: ExportManager;
@@ -51,17 +50,17 @@ export class WorkspaceController {
         history: HistoryManager, timelapseViewer: TimelapseViewer, activeBrush: BrushEngine,
         storage: StorageManager, viewport: ViewportManager, eventBus: EventBus,
         selection: SelectionManager, rebuilder: CanvasRebuilder, toolManager: ToolManager,
-        undoRedoController: UndoRedoController, checkpoint: CheckpointManager | null = null,
+        undoRedoController: UndoRedoController,
         newProjectModal: NewProjectModal, saveCanvasSize: (w: number, h: number) => void,
     ) {
         this.engine = engine; this.input = input; this.shortcuts = shortcuts;
         this.history = history; this.timelapseViewer = timelapseViewer; this.activeBrush = activeBrush;
         this.storage = storage; this.viewport = viewport; this.eventBus = eventBus;
         this.selection = selection; this.rebuilder = rebuilder; this.toolManager = toolManager;
-        this.undoRedoController = undoRedoController; this.checkpoint = checkpoint;
+        this.undoRedoController = undoRedoController;
         this.newProjectModal = newProjectModal; this.saveCanvasSize = saveCanvasSize;
 
-        this.exportManager = new ExportManager(this.engine, this.history, this.activeBrush, this.storage);
+        this.exportManager = new ExportManager(this.engine, this.history, this.rebuilder);
 
         this.bindInputEvents();
         this.bindShortcuts();
@@ -70,8 +69,12 @@ export class WorkspaceController {
 
     private bindInputEvents(): void {
         this.input.onPointerDown = (data) => {
+            // Timelapse en vivo: el lienzo es de sólo lectura mientras se reproduce
+            if (this.engine.inputLocked) return;
             const toolId = this.toolManager.activeTool.id;
-            if (toolId !== 'pan' && toolId !== 'zoom' && toolId !== 'rotate' && toolId !== 'lasso' && toolId !== 'transform-handle' && toolId !== 'background') {
+            // Herramientas que no modifican la capa activa ignoran el bloqueo
+            const lockExempt = ['pan', 'zoom', 'rotate', 'lasso', 'transform-handle', 'background', 'eyedropper', 'artboard'];
+            if (!lockExempt.includes(toolId)) {
                 const state = this.history.getState();
                 const isLocked = state.layersState.get(state.derivedActiveLayerIndex)?.locked;
                 if (isLocked) {
@@ -81,19 +84,41 @@ export class WorkspaceController {
             }
             this.toolManager.activeTool.onPointerDown(data);
         };
-        this.input.onPointerMove = (data) => this.toolManager.activeTool.onPointerMove(data);
-        this.input.onPointerUp = (data) => this.toolManager.activeTool.onPointerUp(data);
+        this.input.onPointerMove = (data) => {
+            if (this.engine.inputLocked) return;
+            this.toolManager.activeTool.onPointerMove(data);
+        };
+        this.input.onPointerUp = (data) => {
+            if (this.engine.inputLocked) return;
+            this.toolManager.activeTool.onPointerUp(data);
+        };
+
+        // Navegación del lienzo infinito: rueda = pan, Ctrl/⌘ + rueda o pinch de trackpad = zoom
+        this.input.onWheel = (e, pt) => {
+            if (e.ctrlKey || e.metaKey) {
+                const factor = Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.05 : 0.0025));
+                this.viewport.zoomBy(factor, pt.x, pt.y);
+            } else {
+                const k = e.deltaMode === 1 ? 16 : 1;
+                const dx = e.shiftKey && e.deltaX === 0 ? e.deltaY : e.deltaX;
+                const dy = e.shiftKey && e.deltaX === 0 ? 0 : e.deltaY;
+                this.viewport.pan(-dx * k, -dy * k);
+            }
+        };
     }
 
     private bindShortcuts(): void {
-        this.shortcuts.bindDown('ctrl+z', () => this.undoRedoController.applyUndo());
-        this.shortcuts.bindDown('ctrl+y', () => this.undoRedoController.applyRedo());
-        this.shortcuts.bindDown('ctrl+shift+z', () => this.undoRedoController.applyRedo());
+        // Durante el timelapse en vivo el historial es de sólo lectura
+        const undo = () => { if (!this.engine.inputLocked) this.undoRedoController.applyUndo(); };
+        const redo = () => { if (!this.engine.inputLocked) this.undoRedoController.applyRedo(); };
+        this.shortcuts.bindDown('ctrl+z', undo);
+        this.shortcuts.bindDown('ctrl+y', redo);
+        this.shortcuts.bindDown('ctrl+shift+z', redo);
     }
 
     private bindBusEvents(): void {
-        this.eventBus.on('REQUEST_UNDO', () => this.undoRedoController.applyUndo());
-        this.eventBus.on('REQUEST_REDO', () => this.undoRedoController.applyRedo());
+        this.eventBus.on('REQUEST_UNDO', () => { if (!this.engine.inputLocked) this.undoRedoController.applyUndo(); });
+        this.eventBus.on('REQUEST_REDO', () => { if (!this.engine.inputLocked) this.undoRedoController.applyRedo(); });
 
         this.eventBus.on('BACKGROUND_COLOR_PREVIEW', (color: string) => this._applyBackgroundColor(color));
         this.eventBus.on('BACKGROUND_COLOR_CHANGED', async (color: string) => {
@@ -101,6 +126,7 @@ export class WorkspaceController {
             const event = this.history.commitLayerAction('BACKGROUND_COLOR', 0, { backgroundColor: color });
             await this.storage.saveEvent(event);
             event.isSaved = true;
+            this.eventBus.emit('SYNC_LAYERS_CSS');
         });
 
         this.eventBus.on('HISTORY_RESTORED', () => {
@@ -135,19 +161,14 @@ export class WorkspaceController {
 
             this.history['invalidateCache']?.();
             this.selection.clear();
-            this.engine.clearAllLayers();
-            this.engine.clearPaintingCanvas();
+            this.engine.geometry.clear();
             await this.storage.clearAll?.();
-            await this.checkpoint?.invalidate();
 
+            // El lienzo es infinito: el tamaño del proyecto define el Artboard Flotante
             this.engine.resize(width, height);
-            const canvasArea = document.getElementById('canvas-area');
-            if (canvasArea) {
-                canvasArea.style.width = `${width}px`;
-                canvasArea.style.height = `${height}px`;
-            }
             this.saveCanvasSize(width, height);
-            this.viewport.reset(width, height);
+            this.rebuilder.syncSceneNow();
+            this.viewport.fitRect(this.engine.artboard.rect);
             this._applyBackgroundColor(DEFAULT_BACKGROUND_COLOR);
             this.eventBus.emit('SYNC_LAYERS_CSS');
             console.info(`[WorkspaceController] ✅ Nuevo proyecto: ${width}×${height}`);
@@ -155,20 +176,18 @@ export class WorkspaceController {
 
         this.eventBus.on('VIEWPORT_ZOOM_SET', (zoom) => this.viewport.setZoom(zoom));
         this.eventBus.on('VIEWPORT_ANGLE_SET', (degrees) => this.viewport.setAngleAbsolute(degrees));
-        this.eventBus.on('RESET_ZOOM', () => this.viewport.reset(this.engine.width, this.engine.height));
+        this.eventBus.on('RESET_ZOOM', () => this.viewport.fitRect(this.engine.artboard.rect));
         this.eventBus.on('RESET_ROTATION', () => this.viewport.setAngle(0, window.innerWidth / 2, window.innerHeight / 2));
         this.eventBus.on('FLIP_HORIZONTAL', () => this.viewport.flipHorizontal(window.innerWidth / 2, window.innerHeight / 2));
 
         this.eventBus.on('DOWNLOAD_PNG', async () => {
-            try { await this.exportManager.exportPNG(); } catch { alert('Error al exportar la imagen.'); }
+            try { await this.exportManager.exportPNG(); } catch (err) { console.error(err); alert('Error al exportar la imagen.'); }
         });
         this.eventBus.on('DOWNLOAD_VIDEO', async () => {
-            try { await this.exportManager.exportVideo(); } catch { alert('Error al exportar el video.'); }
+            try { await this.exportManager.exportVideo(); } catch (err) { console.error(err); alert('Error al exportar el video.'); }
         });
 
-        this.eventBus.on('DEBUG_DRAW_POINTS', () => {
-            this.rebuilder.debugDrawPoints(this.activeBrush);
-        });
+        this.eventBus.on('DEBUG_DRAW_POINTS', () => this._toggleDebugPoints());
 
         // Reemplaza el bloque de CLEAR_ALL:
         this.eventBus.on('CLEAR_ALL', async () => {
@@ -180,10 +199,9 @@ export class WorkspaceController {
 
             this.history['invalidateCache']?.();
             this.selection.clear();
-            this.engine.clearAllLayers();
-            this.engine.clearPaintingCanvas();
+            this.engine.geometry.clear();
             await this.storage.clearAll?.();
-            await this.checkpoint?.invalidate();
+            this.rebuilder.syncSceneNow();
             this._applyBackgroundColor(DEFAULT_BACKGROUND_COLOR);
             this.eventBus.emit('SYNC_LAYERS_CSS');
         });
@@ -441,7 +459,36 @@ export class WorkspaceController {
         this.eventBus.emit('SYNC_LAYERS_CSS');
     }
 
+    // El fondo es parte de la escena (TimelineState.backgroundColor); la preview
+    // del selector se aplica como override temporal hasta confirmar el color.
     private _applyBackgroundColor(color: string): void {
-        this.engine.transformContainer.style.backgroundColor = color;
+        this.engine.setBackgroundPreview(color === this.history.getState().backgroundColor ? null : color);
+    }
+
+    private _debugPoints = false;
+    private _toggleDebugPoints(): void {
+        this._debugPoints = !this._debugPoints;
+        if (!this._debugPoints) { this.engine.setOverlay('debug-points', null); return; }
+        void (async () => {
+            const state = this.history.getState();
+            const ids = state.active.filter(e => !e.data && e.type !== 'IMAGE').map(e => e.id);
+            if (ids.length) await this.rebuilder.loadMissing(ids, false);
+            this.engine.setOverlay('debug-points', (ctx) => {
+                const s = this.history.getState();
+                ctx.fillStyle = 'red';
+                for (const ev of s.active) {
+                    if (s.hiddenIds.has(ev.id)) continue;
+                    const data = s.dataOverrides.get(ev.id)?.data ?? ev.data;
+                    if (!data) continue;
+                    const t = s.transforms.get(ev.id) ?? new DOMMatrix();
+                    for (const pt of BinarySerializer.decode(data)) {
+                        const wx = pt.x * t.a + pt.y * t.c + t.e;
+                        const wy = pt.x * t.b + pt.y * t.d + t.f;
+                        const p = this.viewport.canvasToScreen(wx, wy);
+                        ctx.fillRect(p.x - 1.5, p.y - 1.5, 3, 3);
+                    }
+                }
+            });
+        })();
     }
 }

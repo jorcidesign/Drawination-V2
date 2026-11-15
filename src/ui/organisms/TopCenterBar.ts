@@ -145,19 +145,12 @@ export class TopCenterBar {
         sep.style.opacity = enabled ? '1' : '0.2';
     }
 
-    private async launchEyedropper() {
-        if (!(window as any).EyeDropper) {
-            console.warn('EyeDropper API no disponible en este navegador');
-            return;
-        }
-        try {
-            const dropper = new (window as any).EyeDropper();
-            const result = await dropper.open();
-            if (result?.sRGBHex) {
-                this.eventBus.emit('APPLY_COLOR', result.sRGBHex);
-                this.eventBus.emit('SET_COLOR', result.sRGBHex);
-            }
-        } catch (e) { /* usuario canceló */ }
+    /**
+     * Cuentagotas propio (gl.readPixels). window.EyeDropper no se usa: falla
+     * en Linux/Wayland y no ve el contenido WebGL de forma fiable.
+     */
+    private launchEyedropper() {
+        this.eventBus.emit('SET_TOOL_EYEDROPPER');
     }
 
     public mount(parent: HTMLElement) {
