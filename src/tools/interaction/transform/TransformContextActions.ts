@@ -1,6 +1,7 @@
 // src/tools/interaction/transform/TransformContextActions.ts
 import type { ToolContext } from '../../core/ITool';
-import type { ClonePayload } from '../../../history/TimelineTypes';
+import type { ClonePayload, ZOrderAction } from '../../../history/TimelineTypes';
+import { applyZOrder } from '../../../history/computeTimelineState';
 import { DiagnosticsService } from '../../../history/DiagnosticsService';
 import { TransformGestureHandler } from './TransformGestureHandler';
 
@@ -56,6 +57,26 @@ export class TransformContextActions {
 
         await this.ctx.rebuilder.rebuild(this.ctx.activeBrush);
         await this.onSelectionChanged?.();
+    }
+
+    // ── Organizar (z-order) ───────────────────────────────────────────────
+    /** Devuelve false si el orden no cambiaría (no se registra evento vacío). */
+    public async zOrder(action: ZOrderAction): Promise<boolean> {
+        if (!this.ctx.selection.hasSelection()) return false;
+        const targetIds = Array.from(this.ctx.selection.selectedIds);
+
+        // Ensayo en seco: si el orden no cambia no se registra un evento vacío
+        // (push() vaciaría además la pila de Redo).
+        const state = this.ctx.history.getState();
+        const trial = state.active.slice();
+        applyZOrder(trial, new Set(targetIds), action, state.layerRoute);
+        if (trial.every((e, i) => e === state.active[i])) return false;
+
+        const event = this.ctx.history.commitZOrder(targetIds, action, this.ctx.engine.activeLayerIndex);
+        await this.ctx.storage.saveEvent(event);
+        event.isSaved = true;
+        await this.ctx.rebuilder.rebuild(this.ctx.activeBrush);
+        return true;
     }
 
     // ── DUPLICATE atómico ─────────────────────────────────────────────────

@@ -1,6 +1,6 @@
 // src/history/computeTimelineState.ts
-import type { TimelineEvent, TimelineState, LayerState, DataOverride } from './TimelineTypes';
-import { isTransformEvent, isHideEvent, isDuplicateGroupEvent, isNudgeEvent } from './TimelineTypes';
+import type { TimelineEvent, TimelineState, LayerState, DataOverride, ZOrderAction } from './TimelineTypes';
+import { isTransformEvent, isHideEvent, isDuplicateGroupEvent, isNudgeEvent, isZOrderEvent } from './TimelineTypes';
 
 const MAX_LAYERS = 10;
 export const DEFAULT_BACKGROUND_COLOR = '#FAFAFA';
@@ -60,6 +60,10 @@ export function computeTimelineState(timeline: TimelineEvent[]): TimelineState {
                         dataOverrides.set(p.id, { data: p.data, bbox: p.bbox, sourceEventId: ev.id });
                     }
                 }
+                break;
+
+            case 'ZORDER':
+                if (isZOrderEvent(ev)) applyZOrder(active, new Set(ev.targetIds), ev.zOrderAction, layerRoute);
                 break;
 
             // ── DUPLICATE_GROUP atómico ───────────────────────────────────
@@ -215,4 +219,47 @@ export function computeTimelineState(timeline: TimelineEvent[]): TimelineState {
         layersState, layerRoute, derivedActiveLayerIndex,
         undone, backgroundColor, createdLayers, layerOrder, dataOverrides
     };
+}
+/**
+ * Reordena in-place los ítems seleccionados dentro de cada capa efectiva.
+ * Las posiciones de `active` que pertenecen a otras capas no se tocan.
+ *
+ *  front/back      → la selección (orden relativo intacto) pasa a la cima/base.
+ *  forward/backward → la selección sube/baja UN nivel: se coloca justo encima
+ *                    (debajo) del primer ítem no seleccionado por encima del
+ *                    más alto (por debajo del más bajo). Los ERASE no cuentan
+ *                    como nivel: son parte del ráster de la capa, no objetos.
+ */
+export function applyZOrder(active: TimelineEvent[], ids: Set<string>, action: ZOrderAction, layerRoute: Map<number, number>): void {
+    const layerOf = (ev: TimelineEvent) => layerRoute.get(ev.layerIndex) ?? ev.layerIndex;
+    const layers = new Set<number>();
+    for (const ev of active) if (ids.has(ev.id)) layers.add(layerOf(ev));
+
+    for (const layer of layers) {
+        const slots: number[] = [];
+        for (let i = 0; i < active.length; i++) if (layerOf(active[i]) === layer) slots.push(i);
+        const seq = slots.map(i => active[i]);
+        const sel = seq.filter(e => ids.has(e.id));
+        const rest = seq.filter(e => !ids.has(e.id));
+        if (sel.length === 0 || rest.length === 0) continue;
+
+        let insertAt: number; // índice en `rest` donde se inserta el bloque
+        if (action === 'front') insertAt = rest.length;
+        else if (action === 'back') insertAt = 0;
+        else if (action === 'forward') {
+            let top = -1;
+            for (let i = seq.length - 1; i >= 0; i--) if (ids.has(seq[i].id)) { top = i; break; }
+            const above = seq.slice(top + 1).find(e => e.type !== 'ERASE');
+            if (!above) insertAt = rest.length;
+            else insertAt = rest.indexOf(above) + 1;
+        } else {
+            const bottom = seq.findIndex(e => ids.has(e.id));
+            let below: TimelineEvent | undefined;
+            for (let i = bottom - 1; i >= 0; i--) if (seq[i].type !== 'ERASE') { below = seq[i]; break; }
+            insertAt = below ? rest.indexOf(below) : 0;
+        }
+
+        const next = [...rest.slice(0, insertAt), ...sel, ...rest.slice(insertAt)];
+        for (let k = 0; k < slots.length; k++) active[slots[k]] = next[k];
+    }
 }

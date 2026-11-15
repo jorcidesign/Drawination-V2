@@ -54,7 +54,8 @@ export class FloatList {
     }
 }
 
-export interface TipBatch { key: string; instances: FloatList }
+/** `source` permite re-registrar la textura si el registro la descartó. */
+export interface TipBatch { key: string; source: TipSource; instances: FloatList }
 export interface InkBatch { key: string; fibers: InkFiber[]; instances: FloatList }
 export interface ShapeOp {
     kind: 'polygon' | 'circles';
@@ -79,6 +80,9 @@ export class StrokeGeometry implements StampSink {
 
     public color: [number, number, number] = [0, 0, 0];
     public blend: StrokeBlend = 'over';
+    /** Grano de papel (0 = liso) y tamaño de celda en unidades locales. */
+    public grain = 0;
+    public grainScale = 1.6;
 
     /** bbox local acumulada de todo lo emitido */
     public bbox: BoundingBox = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
@@ -122,7 +126,7 @@ export class StrokeGeometry implements StampSink {
         let batch = this.tips.get(tip.key);
         if (!batch) {
             this.registry?.ensureTip(tip);
-            batch = { key: tip.key, instances: new FloatList() };
+            batch = { key: tip.key, source: { key: tip.key, canvas: tip.canvas }, instances: new FloatList() };
             this.tips.set(tip.key, batch);
         }
         batch.instances.push8(x, y, halfW, halfH, rotation, opacity, 0, 0);

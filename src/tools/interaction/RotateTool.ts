@@ -2,6 +2,7 @@
 import type { ITool, ToolContext } from '../core/ITool';
 import type { PointerData } from '../../input/InputManager';
 import { ToolRegistry } from '../core/ToolRegistry';
+import { Cursors } from '../../ui/Cursors';
 
 export class RotateTool implements ITool {
     public readonly id = 'rotate';
@@ -17,7 +18,7 @@ export class RotateTool implements ITool {
     public isBusy() { return this.rotating; }
 
     public onActivate() {
-        this.ctx.engine.container.style.cursor = 'alias';
+        this.ctx.engine.container.style.cursor = Cursors.rotate;
     }
 
     public onDeactivate() {
@@ -32,7 +33,7 @@ export class RotateTool implements ITool {
 
         this.initialMouseAngle = Math.atan2(data.y - this.pivotY, data.x - this.pivotX);
         this.initialViewportAngle = this.ctx.viewport.angle;
-        this.ctx.engine.container.style.cursor = 'grabbing';
+        this.ctx.engine.container.style.cursor = Cursors.rotating;
     }
 
     public onPointerMove(data: PointerData) {
@@ -46,7 +47,7 @@ export class RotateTool implements ITool {
 
     public onPointerUp(_data: PointerData) {
         this.rotating = false;
-        this.ctx.engine.container.style.cursor = 'alias';
+        this.ctx.engine.container.style.cursor = Cursors.rotate;
     }
 }
 

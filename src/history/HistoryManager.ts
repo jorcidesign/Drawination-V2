@@ -10,7 +10,7 @@ import { CacheManager } from './CacheManager';
 import { CommandFactory } from './commands/CommandFactory';
 import { DiagnosticsService } from './DiagnosticsService';
 import { computeTimelineState } from './computeTimelineState';
-import type { TimelineEvent, TimelineState, ActionType, LayerAction, NudgePayload } from './TimelineTypes';
+import type { TimelineEvent, TimelineState, ActionType, LayerAction, NudgePayload, ZOrderAction } from './TimelineTypes';
 
 export type { ActionType, TimelineEvent };
 
@@ -311,6 +311,23 @@ export class HistoryManager {
         this.rebuildSpatialGrid();
         DiagnosticsService.logEvent(event);
         DiagnosticsService.printMetrics(performance.now() - startTime, this, this.cacheManager);
+        return event;
+    }
+
+    /** Organizar: cambia el orden de apilado de los ítems dentro de su capa. */
+    public commitZOrder(targetIds: string[], action: ZOrderAction, layerIndex: number): TimelineEvent {
+        const event: TimelineEvent = {
+            id: crypto.randomUUID(), type: 'ZORDER',
+            toolId: 'transform-handle', profileId: 'system',
+            layerIndex,
+            color: '', size: 0, opacity: 1,
+            timestamp: Date.now(), data: null,
+            targetIds: [...targetIds],
+            zOrderAction: action,
+            isSaved: false,
+        };
+        this.push(event);
+        DiagnosticsService.logEvent(event);
         return event;
     }
 

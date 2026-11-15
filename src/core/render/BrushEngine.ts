@@ -10,6 +10,7 @@ import type { IBrushProfile } from './profiles/IBrushProfile';
 import type { IBrushRenderer } from './renderers/IBrushRenderer';
 import type { StampSink } from './gpu/StampSink';
 import { NULL_SINK } from './gpu/StampSink';
+import { StrokeGeometry } from './gpu/StrokeGeometry';
 
 import { BasicRenderer } from './renderers/BasicRenderer';
 import { FillRenderer } from './renderers/FillRenderer';
@@ -116,6 +117,12 @@ export class BrushEngine {
         const renderer = this.getRenderer();
         renderer.updateTip?.(this.profile, this.color);
         renderer.beginStroke(this.profile, this.color, data);
+
+        // Grano de papel: propiedad del sink GPU (live y reproducción usan la misma)
+        if (sink instanceof StrokeGeometry) {
+            sink.grain = this.profile.paperGrain ?? 0;
+            sink.grainScale = this.profile.paperGrainScale ?? 1.6;
+        }
 
         if (this.profile.renderer === 'fill') return;
 

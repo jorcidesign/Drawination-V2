@@ -25,7 +25,7 @@ export interface TimelapseStep {
 
 const WEIGHTS: Partial<Record<TimelineEvent['type'], number>> = {
     STROKE: 1, ERASE: 1, FILL: 1, DUPLICATE_GROUP: 1,
-    IMAGE: 3, TRANSFORM: 3, NUDGE: 2, HIDE: 2, BACKGROUND_COLOR: 2,
+    IMAGE: 3, TRANSFORM: 3, NUDGE: 2, ZORDER: 1, HIDE: 2, BACKGROUND_COLOR: 2,
 };
 
 function isDrawType(t: TimelineEvent['type']): boolean {
