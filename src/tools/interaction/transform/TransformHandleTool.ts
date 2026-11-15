@@ -14,7 +14,7 @@
 import type { ITool, ToolContext } from '../../core/ITool';
 import type { PointerData } from '../../../input/InputManager';
 import type { BoundingBox } from '../../../core/math/BoundingBox';
-import type { TimelineEvent } from '../../../history/TimelineTypes';
+import type { TimelineEvent, ZOrderAction } from '../../../history/TimelineTypes';
 import type { IUndoInterceptor, InterceptorResult } from '../../../history/UndoRedoController';
 import { ToolRegistry } from '../../core/ToolRegistry';
 import { DiagnosticsService } from '../../../history/DiagnosticsService';
@@ -86,6 +86,7 @@ export class TransformHandleTool implements ITool, IUndoInterceptor {
         ctx.eventBus.on('SELECTION_FLIP_H', () => this._handleFlipH());
         ctx.eventBus.on('SELECTION_FLIP_V', () => this._handleFlipV());
         ctx.eventBus.on('SELECTION_DUPLICATE', () => this._handleDuplicate());
+        ctx.eventBus.on('SELECTION_ZORDER', (action) => this._handleZOrder(action));
     }
 
     public isBusy(): boolean {
@@ -293,6 +294,17 @@ export class TransformHandleTool implements ITool, IUndoInterceptor {
         await this.actions.flipV();
     }
 
+    private async _handleZOrder(action: ZOrderAction): Promise<void> {
+        if (this.state !== TransformState.FOCUSED || !this.ctx.selection.hasSelection()) return;
+        this._ignoreHistoryRestored = true;
+        try {
+            await this.actions.zOrder(action);
+        } finally {
+            this._ignoreHistoryRestored = false;
+        }
+        this._showFloating();
+    }
+
     private async _handleDuplicate(): Promise<void> {
         if (this.state !== TransformState.FOCUSED || !this.ctx.selection.hasSelection()) return;
 
@@ -391,6 +403,16 @@ export class TransformHandleTool implements ITool, IUndoInterceptor {
             e.preventDefault(); e.stopPropagation();
             DiagnosticsService.logTransformState('escape', this.lastAction);
             await this._exitToLasso();
+        }
+
+        // Organizar: Ctrl+] adelantar · Ctrl+Shift+] al frente
+        //            Ctrl+[ atrasar   · Ctrl+Shift+[ al fondo
+        if ((e.ctrlKey || e.metaKey) && (e.code === 'BracketRight' || e.code === 'BracketLeft')) {
+            e.preventDefault(); e.stopPropagation();
+            const up = e.code === 'BracketRight';
+            const action: ZOrderAction = e.shiftKey ? (up ? 'front' : 'back') : (up ? 'forward' : 'backward');
+            await this._handleZOrder(action);
+            return;
         }
 
         if (e.key === 'Delete' || e.key === 'Backspace') {

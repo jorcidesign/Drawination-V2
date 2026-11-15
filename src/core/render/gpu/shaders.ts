@@ -37,6 +37,7 @@ uniform float u_pxLocal;   // tamaño de 1 píxel de dispositivo en unidades loc
 out vec2 v_local;
 out vec4 v_params;
 out vec2 v_uv;
+out vec2 v_paper;   // posición en espacio local del trazo (≈ papel) para el grano
 
 ${PX_TO_CLIP}
 
@@ -67,6 +68,7 @@ void main() {
         v_params = vec4(h, a_i1.y, 0.0);
         v_uv = local / h * 0.5 + 0.5;
     }
+    v_paper = pos;
     vec3 px = u_matrix * vec3(pos, 1.0);
     gl_Position = pxToClip(px.xy);
 }
@@ -77,6 +79,7 @@ precision highp float;
 in vec2 v_local;
 in vec4 v_params;
 in vec2 v_uv;
+in vec2 v_paper;
 
 uniform highp int u_mode;
 uniform vec3 u_color;
@@ -85,8 +88,44 @@ uniform float u_opacity;
 uniform sampler2D u_tip;
 uniform vec4 u_fibers[${MAX_INK_FIBERS}];
 uniform int u_fiberCount;
+// Grano de papel (CustomStampStrokeGrain de Concepts: GrainTexture/GrainZoom/
+// GrainOffset). Se muestrea en espacio de PAPEL, no de sello: todos los sellos
+// que se solapan revelan el mismo "diente", como el grafito real.
+uniform float u_grain;       // 0 = sin grano
+uniform float u_grainScale;  // tamaño de celda en unidades locales
 
 out vec4 outColor;
+
+float hash12(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+}
+
+float valueNoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    float a = hash12(i);
+    float b = hash12(i + vec2(1.0, 0.0));
+    float c = hash12(i + vec2(0.0, 1.0));
+    float d = hash12(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+/** Multiplicador de cobertura del grano ∈ [~0.1, 1]. */
+float paperTooth() {
+    if (u_grain <= 0.0) return 1.0;
+    vec2 q = v_paper / u_grainScale;
+    // Fibras ligeramente anisótropas (papel prensado) + dos octavas
+    float n = valueNoise(q * vec2(1.0, 0.72)) * 0.62
+            + valueNoise(q * 2.31 + vec2(17.3, 5.1)) * 0.28
+            + hash12(floor(q * 3.7)) * 0.10;
+    float g = smoothstep(0.18, 0.78, n);
+    // Celdas sub-píxel → se desvanece el grano (sin centelleo al alejar)
+    float fade = clamp(u_grainScale / (u_pxLocal * 1.6) - 0.4, 0.0, 1.0);
+    return mix(1.0, mix(0.08, 1.0, g), u_grain * fade);
+}
 
 float ellipseCoverage(vec2 p, vec2 h, float aa) {
     // Distancia firmada aproximada f/|∇f| para f = |p/h| - 1
@@ -116,7 +155,7 @@ void main() {
     if (u_mode == ${STAMP_MODE.TIP}) {
         if (v_uv.x < 0.0 || v_uv.y < 0.0 || v_uv.x > 1.0 || v_uv.y > 1.0) discard;
         vec4 t = texture(u_tip, v_uv);
-        outColor = t * opacity;
+        outColor = t * (opacity * paperTooth());
         return;
     }
 
@@ -147,7 +186,7 @@ void main() {
         }
     }
 
-    float a = cov * opacity;
+    float a = cov * opacity * paperTooth();
     if (a <= 0.0) discard;
     outColor = vec4(u_color * a, a);
 }

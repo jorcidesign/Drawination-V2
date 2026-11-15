@@ -13,6 +13,8 @@ export const CharcoalProfile: IBrushProfile = {
     baseFlow: 1.0,            // Flujo de fusión (Rendering) al 100%
     blendMode: 'source-over',
     renderer: 'charcoal',
+    paperGrain: 0.7,
+    paperGrainScale: 2.4,
 
     spacing: 0.03,            // Espaciado al 7%
     angle: 0,

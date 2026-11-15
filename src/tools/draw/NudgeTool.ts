@@ -8,6 +8,8 @@
 //
 //   • Radio R en px de pantalla (constante a cualquier zoom), ajustable con [ / ].
 //   • Peso suave por punto:  w = (1 − (d/R)²)²   para d < R   (0 fuera).
+//   • Subdivisión adaptativa de los segmentos dentro de R + relajación
+//     laplaciana local → deformación orgánica sin picos rectos.
 //   • El delta del puntero se lleva al espacio LOCAL de cada trazo con la parte
 //     lineal de la inversa de su matriz (TRANSFORM/DUPLICATE), así un trazo
 //     rotado o escalado se deforma en la dirección que ve el usuario.
@@ -85,8 +87,9 @@ export class NudgeTool implements ITool {
 
     public onPointerDown(data: PointerData) {
         const state = this.ctx.history.getState();
-        if (state.layersState.get(state.derivedActiveLayerIndex)?.locked) {
-            console.info('🔒 Capa bloqueada. Empuje ignorado.');
+        const ls = state.layersState.get(state.derivedActiveLayerIndex);
+        if (ls?.locked || ls?.visible === false) {
+            console.info('🔒 Capa bloqueada u oculta. Empuje ignorado.');
             return;
         }
         this.active = true;
@@ -139,15 +142,54 @@ export class NudgeTool implements ITool {
             const lR = R / target.localScale;
             const lR2 = lR * lR;
 
-            for (const p of target.points) {
+            // 1) Subdivisión adaptativa (NudgeSliceRenderer/SliceState de Concepts:
+            //    se "rebana" el tramo del trazo bajo el pincel con resolución
+            //    proporcional al radio) → la deformación sigue una curva, no
+            //    una poligonal de vértices espaciados.
+            const maxSeg = Math.max(lR / 7, 0.35);
+            const refined = subdivideNear(target.points, c.x, c.y, lR * 1.25, maxSeg);
+            if (refined) { target.points = refined; target.touched = true; }
+
+            // 2) Desplazamiento con caída suave w = (1 − d²/R²)²
+            const pts = target.points;
+            const weights = new Float32Array(pts.length);
+            let any = false;
+            for (let i = 0; i < pts.length; i++) {
+                const p = pts[i];
                 const ox = p.x - c.x, oy = p.y - c.y;
                 const d2 = ox * ox + oy * oy;
                 if (d2 >= lR2) continue;
                 const k = 1 - d2 / lR2;
                 const w = k * k;
+                weights[i] = w;
                 p.x += ldx * w;
                 p.y += ldy * w;
-                target.touched = true;
+                any = true;
+            }
+            if (!any) continue;
+            target.touched = true;
+
+            // 3) Relajación laplaciana local ponderada por la caída y por la
+            //    magnitud del movimiento: elimina picos rectos sin aplanar el
+            //    trazo cuando el pincel apenas se mueve. Extremos fijos.
+            const motion = Math.min(1, Math.hypot(ldx, ldy) / (lR * 0.15));
+            const lambda = 0.45 * motion;
+            if (lambda > 0.01) {
+                for (let pass = 0; pass < 2; pass++) {
+                    let px = pts[0].x, py = pts[0].y;
+                    for (let i = 1; i < pts.length - 1; i++) {
+                        const p = pts[i];
+                        const cx0 = p.x, cy0 = p.y;
+                        const w = weights[i];
+                        if (w > 0) {
+                            const s = lambda * w;
+                            const n = pts[i + 1];
+                            p.x += s * ((px + n.x) * 0.5 - p.x);
+                            p.y += s * ((py + n.y) * 0.5 - p.y);
+                        }
+                        px = cx0; py = cy0;
+                    }
+                }
             }
         }
     }
@@ -265,6 +307,47 @@ export class NudgeTool implements ITool {
         this.ctx.eventBus.emit('NUDGE_RADIUS_CHANGED', this.radiusPx);
         this.ctx.engine.requestRender();
     };
+}
+
+/** Límite de seguridad de puntos por trazo tras subdividir. */
+const MAX_POINTS = 20000;
+
+/**
+ * Inserta puntos en los segmentos que intersectan el círculo (cx,cy,r) cuya
+ * longitud supere `maxSeg`. Interpola presión y tiempo (t entero no
+ * decreciente → compatible con el VarInt sin signo del BinarySerializer).
+ * Devuelve null si no hizo falta subdividir.
+ */
+export function subdivideNear(src: StrokePoint[], cx: number, cy: number, r: number, maxSeg: number): StrokePoint[] | null {
+    if (src.length < 2 || src.length >= MAX_POINTS) return null;
+    const r2 = r * r;
+    let out: StrokePoint[] | null = null;
+    for (let i = 0; i < src.length - 1; i++) {
+        const a = src[i], b = src[i + 1];
+        if (out) out.push(a);
+        const ex = b.x - a.x, ey = b.y - a.y;
+        const len2 = ex * ex + ey * ey;
+        if (len2 <= maxSeg * maxSeg) continue;
+        // distancia del centro al segmento
+        let u = ((cx - a.x) * ex + (cy - a.y) * ey) / len2;
+        u = u < 0 ? 0 : u > 1 ? 1 : u;
+        const qx = a.x + ex * u - cx, qy = a.y + ey * u - cy;
+        if (qx * qx + qy * qy >= r2) continue;
+        if (!out) out = src.slice(0, i + 1);
+        const n = Math.min(64, Math.ceil(Math.sqrt(len2) / maxSeg));
+        for (let k = 1; k < n; k++) {
+            const f = k / n;
+            out.push({
+                x: a.x + ex * f,
+                y: a.y + ey * f,
+                pressure: a.pressure + (b.pressure - a.pressure) * f,
+                t: Math.max(a.t, Math.round(a.t + (b.t - a.t) * f)),
+            });
+        }
+    }
+    if (!out) return null;
+    out.push(src[src.length - 1]);
+    return out;
 }
 
 ToolRegistry.register({ id: 'nudge', factory: (ctx) => new NudgeTool(ctx), downShortcut: 'n', isSticky: true });

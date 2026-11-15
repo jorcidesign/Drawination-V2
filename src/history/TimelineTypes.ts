@@ -7,7 +7,10 @@ export type TransformAction = 'TRANSFORM' | 'HIDE' | 'DUPLICATE_GROUP';
 export type LayerAction = 'LAYER_CREATE' | 'LAYER_DELETE' | 'LAYER_REORDER' | 'LAYER_OPACITY' | 'LAYER_VISIBILITY' | 'LAYER_LOCK' | 'LAYER_MERGE_DOWN' | 'LAYER_SELECT' | 'LAYER_DUPLICATE' | 'BACKGROUND_COLOR';
 export type ControlAction = 'UNDO' | 'REDO' | 'FLIP_H';
 // V1: contenido no-trazo (moodboard) y deformación vectorial (Empuje/Nudge)
-export type ContentAction = 'IMAGE' | 'NUDGE';
+export type ContentAction = 'IMAGE' | 'NUDGE' | 'ZORDER';
+
+/** Orden de apilado dentro de la capa (Organizar en Concepts). */
+export type ZOrderAction = 'front' | 'forward' | 'backward' | 'back';
 export type ActionType = DrawingAction | TransformAction | LayerAction | ControlAction | ContentAction;
 
 // ── Payload atómico para DUPLICATE_GROUP ─────────────────────────────────────
@@ -101,6 +104,11 @@ export interface TimelineEvent {
     // ── NUDGE ─────────────────────────────────────────────────────────────
     nudgePayloads?: NudgePayload[];
 
+    // ── ZORDER ────────────────────────────────────────────────────────────
+    // Reordena targetIds dentro de su capa. Declarativo: computeTimelineState
+    // reordena `active`, así Undo/Redo y Timelapse lo respetan sin más.
+    readonly zOrderAction?: ZOrderAction;
+
     undoCount?: number;
 
     groupId?: string;
@@ -146,6 +154,9 @@ export function isDuplicateGroupEvent(ev: TimelineEvent): ev is TimelineEvent & 
 }
 export function isImageEvent(ev: TimelineEvent): boolean {
     return ev.type === 'IMAGE';
+}
+export function isZOrderEvent(ev: TimelineEvent): ev is TimelineEvent & { targetIds: string[]; zOrderAction: ZOrderAction } {
+    return ev.type === 'ZORDER' && ev.targetIds != null && ev.zOrderAction != null;
 }
 export function isNudgeEvent(ev: TimelineEvent): ev is TimelineEvent & { nudgePayloads: NudgePayload[] } {
     return ev.type === 'NUDGE' && ev.nudgePayloads != null;

@@ -19,36 +19,13 @@ export class StylizedRenderer implements IBrushRenderer {
 
     public stamp() { }
 
-    // Preview en vivo: trazo de grosor constante (0.65 × size) — como la versión Canvas2D,
-    // pero expresado como unión de círculos para no acumular opacidad en solapes.
+    // Preview en vivo = mismo trazo afilado que el final (taper recalculado en cada
+    // movimiento, como Concepts/Procreate). Así el último frame en vivo coincide 1:1
+    // con el resultado al soltar, sin el "salto" del antiguo preview de grosor fijo.
     public drawMoveLive(sink: StampSink, profile: IBrushProfile, _color: string, points: BasePoint[]): void {
         if (points.length < 2) return;
         sink.clear();
-
-        const radius = Math.max(0.5, (profile.baseSize * 0.65) / 2);
-        const spacing = Math.max(0.75, radius * 0.35);
-        const circles: number[] = [];
-
-        // Misma curva que el quadraticCurveTo por puntos medios del original
-        let prevX = points[0].x, prevY = points[0].y;
-        circles.push(prevX, prevY, radius);
-        for (let i = 1; i < points.length; i++) {
-            const cx = points[i - 1].x, cy = points[i - 1].y;
-            const ex = i === points.length - 1 ? points[i].x : (points[i].x + points[i - 1].x) / 2;
-            const ey = i === points.length - 1 ? points[i].y : (points[i].y + points[i - 1].y) / 2;
-            const len = Math.hypot(cx - prevX, cy - prevY) + Math.hypot(ex - cx, ey - cy);
-            const steps = Math.max(1, Math.ceil(len / spacing));
-            for (let s = 1; s <= steps; s++) {
-                const t = s / steps;
-                const it = 1 - t;
-                const x = it * it * prevX + 2 * it * t * cx + t * t * ex;
-                const y = it * it * prevY + 2 * it * t * cy + t * t * ey;
-                circles.push(x, y, radius);
-            }
-            prevX = ex; prevY = ey;
-        }
-
-        sink.circles(circles, profile.baseOpacity);
+        this._drawTapered(sink, profile, points);
     }
 
     public endStroke(sink: StampSink, profile: IBrushProfile, _color: string, points: BasePoint[]): void {

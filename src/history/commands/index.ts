@@ -8,5 +8,6 @@ import './BackgroundColorCommand';
 import './DuplicateGroupCommand'; // ← nuevo comando atómico
 import './NudgeCommand';
 import './ImageCommand';
+import './ZOrderCommand';
 
 export { CommandFactory } from './CommandFactory';

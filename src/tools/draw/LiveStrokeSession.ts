@@ -28,6 +28,16 @@ export class LiveStrokeSession {
 
     public begin(type: ActionType, toolId: string, data: PointerData): void {
         const { viewport, history, activeBrush, engine } = this.ctx;
+
+        // ThisLayerIsLocked / ThisLayerIsHidden (Concepts): no se pinta a ciegas
+        // sobre una capa bloqueada u oculta.
+        const layerState = history.getState().layersState.get(engine.activeLayerIndex);
+        if (layerState?.locked || layerState?.visible === false) {
+            console.info(layerState.locked ? '🔒 Capa bloqueada. Trazo ignorado.' : '🙈 Capa oculta. Trazo ignorado.');
+            this.flashBlocked();
+            return;
+        }
+
         const canvasPos = viewport.screenToCanvas(data.x, data.y);
         const clean = ObjectPool.getPointerData(canvasPos.x, canvasPos.y, data.pressure, data.pointerType);
 
@@ -39,6 +49,19 @@ export class LiveStrokeSession {
         );
         activeBrush.beginStroke(this.geom, clean);
         engine.requestRender();
+    }
+
+    private flashTimer = 0;
+    private flashBlocked(): void {
+        const el = this.ctx.engine.container;
+        if (!this.flashTimer) {
+            const prev = el.style.cursor;
+            el.style.cursor = 'not-allowed';
+            this.flashTimer = window.setTimeout(() => {
+                if (el.style.cursor === 'not-allowed') el.style.cursor = prev;
+                this.flashTimer = 0;
+            }, 650);
+        }
     }
 
     public move(data: PointerData): void {

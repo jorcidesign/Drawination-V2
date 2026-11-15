@@ -7,7 +7,12 @@
 //     píxel central marcado y un anillo con el color actual vs. el muestreado.
 //   • Click/tap: aplica el color (APPLY_COLOR + SET_COLOR) y vuelve a la
 //     herramienta anterior (REVERT_TOOL).
+//   • Mantener Alt (desde cualquier herramienta): cuentagotas temporal; se puede
+//     muestrear varias veces y al soltar Alt se vuelve a la herramienta anterior.
 //   • Esc: cancela.
+//
+// Rendimiento: la lupa lee de un snapshot CPU del framebuffer compuesto
+// (CanvasEngine.pickPatch); sólo hay un gl.readPixels cuando el contenido cambia.
 
 import type { ITool, ToolContext } from '../core/ITool';
 import type { PointerData } from '../../input/InputManager';
@@ -34,9 +39,59 @@ export class EyedropperTool implements ITool {
     private pressing = false;
     private scratch: HTMLCanvasElement = document.createElement('canvas');
 
+    /** Activado manteniendo Alt: no vuelve al soltar el click, sino al soltar Alt. */
+    private altMode = false;
+    private activeToolId = '';
+    private pointerHeld = false;
+    private lastPointer: { x: number; y: number } | null = null;
+
     constructor(ctx: ToolContext) {
         this.ctx = ctx;
         ctx.eventBus.on('SET_TOOL_EYEDROPPER', () => ctx.eventBus.emit('REQUEST_TOOL_SWITCH', this.id));
+        ctx.eventBus.on('ACTIVE_TOOL_CHANGED', (id) => { this.activeToolId = id; });
+
+        // Posición del puntero (para mostrar la lupa en cuanto se pulsa Alt)
+        const container = ctx.engine.container;
+        window.addEventListener('pointermove', (e) => {
+            const r = container.getBoundingClientRect();
+            this.lastPointer = { x: e.clientX - r.left, y: e.clientY - r.top };
+        }, { passive: true });
+        window.addEventListener('pointerdown', () => { this.pointerHeld = true; }, true);
+        window.addEventListener('pointerup', () => { this.pointerHeld = false; }, true);
+        window.addEventListener('pointercancel', () => { this.pointerHeld = false; }, true);
+
+        window.addEventListener('keydown', this.onAltDown, true);
+        window.addEventListener('keyup', this.onAltUp, true);
+        window.addEventListener('blur', () => { if (this.altMode) this.endAltMode(); });
+    }
+
+    // ── Atajo Alt (momentáneo) ────────────────────────────────────────────
+
+    private onAltDown = (e: KeyboardEvent): void => {
+        if (e.key !== 'Alt' || e.repeat || e.ctrlKey || e.metaKey) return;
+        // Evita que Firefox/Linux enfoque la barra de menús con Alt
+        e.preventDefault();
+        if (this.altMode || this.activeToolId === this.id) return;
+        if (this.ctx.engine.inputLocked) return;
+        const el = document.activeElement as HTMLElement | null;
+        if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) return;
+        // Nunca interrumpir un trazo / gesto en curso
+        if (this.pointerHeld) return;
+
+        this.altMode = true;
+        this.ctx.eventBus.emit('REQUEST_TOOL_SWITCH', this.id);
+        if (this.lastPointer) this.sampleAt(this.lastPointer.x, this.lastPointer.y);
+    };
+
+    private onAltUp = (e: KeyboardEvent): void => {
+        if (e.key !== 'Alt') return;
+        e.preventDefault();
+        if (this.altMode) this.endAltMode();
+    };
+
+    private endAltMode(): void {
+        this.altMode = false;
+        if (this.activeToolId === this.id) this.ctx.eventBus.emit('REVERT_TOOL');
     }
 
     public isBusy() { return this.pressing; }
@@ -49,7 +104,9 @@ export class EyedropperTool implements ITool {
 
     public onDeactivate() {
         window.removeEventListener('keydown', this.onKey);
+        this.altMode = false;
         this.ctx.engine.setOverlay(OVERLAY_KEY, null);
+        this.ctx.engine.releaseColorSnapshot();
         this.cursor = null;
         this.patch = null;
         this.pressing = false;
@@ -72,12 +129,17 @@ export class EyedropperTool implements ITool {
             this.ctx.eventBus.emit('APPLY_COLOR', this.sampled);
             this.ctx.eventBus.emit('SET_COLOR', this.sampled);
         }
-        this.ctx.eventBus.emit('REVERT_TOOL');
+        // Con Alt mantenido se puede seguir muestreando; se vuelve al soltar Alt
+        if (!this.altMode) this.ctx.eventBus.emit('REVERT_TOOL');
     }
 
     private sample(data: PointerData) {
-        this.cursor = { x: data.x, y: data.y };
-        this.patch = this.ctx.engine.pickPatch(data.x, data.y, PATCH_R);
+        this.sampleAt(data.x, data.y);
+    }
+
+    private sampleAt(x: number, y: number) {
+        this.cursor = { x, y };
+        this.patch = this.ctx.engine.pickPatch(x, y, PATCH_R);
         const i = (PATCH_R * this.patch.size + PATCH_R) * 4;
         const p = this.patch.pixels;
         this.sampled = '#' + [p[i], p[i + 1], p[i + 2]].map(v => v.toString(16).padStart(2, '0')).join('');

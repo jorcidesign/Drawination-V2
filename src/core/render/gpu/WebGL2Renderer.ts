@@ -57,7 +57,10 @@ interface GpuGeometry {
     tipKeys: string[];
 }
 
-interface TipEntry { tex: WebGLTexture; refs: number }
+interface TipEntry { tex: WebGLTexture; refs: number; lastUsed: number }
+
+/** Texturas de punta sin referencias que se conservan (LRU) para reutilizarlas. */
+const MAX_IDLE_TIPS = 64;
 interface ImageEntry { tex: WebGLTexture | null; loading: boolean; failed: boolean }
 
 export class Surface {
@@ -155,6 +158,7 @@ export class WebGL2Renderer implements TipRegistry, GeometryDisposer {
     private singleBuffer: WebGLBuffer;
 
     private tips = new Map<string, TipEntry>();
+    private tipClock = 0;
     private images = new Map<string, ImageEntry>();
     private mat3 = new Float32Array(9);
     private fiberScratch = new Float32Array(MAX_INK_FIBERS * 4);
@@ -233,9 +237,25 @@ export class WebGL2Renderer implements TipRegistry, GeometryDisposer {
     /** TipRegistry: captura el contenido actual del canvas de la punta. */
     public ensureTip(tip: TipSource): void {
         const e = this.tips.get(tip.key);
-        if (e) return;
+        if (e) { e.lastUsed = ++this.tipClock; return; }
         const tex = createTextureFromSource(this.gl, tip.canvas, true);
-        this.tips.set(tip.key, { tex, refs: 0 });
+        this.tips.set(tip.key, { tex, refs: 0, lastUsed: ++this.tipClock });
+    }
+
+    /**
+     * Libera texturas de punta sin referencias más allá del cupo LRU.
+     * No se borran al llegar a 0 refs: la geometría en vivo se re-sube en cada
+     * pointermove y el canvas de la punta del renderer ya puede tener otro color.
+     */
+    private trimIdleTips(): void {
+        const idle = [...this.tips.entries()].filter(([, t]) => t.refs <= 0);
+        if (idle.length <= MAX_IDLE_TIPS) return;
+        idle.sort((a, b) => a[1].lastUsed - b[1].lastUsed);
+        for (let i = 0; i < idle.length - MAX_IDLE_TIPS; i++) {
+            const [key, t] = idle[i];
+            this.gl.deleteTexture(t.tex);
+            this.tips.delete(key);
+        }
     }
 
     public disposeGeometry(geom: StrokeGeometry): void {
@@ -251,16 +271,14 @@ export class WebGL2Renderer implements TipRegistry, GeometryDisposer {
         for (const s of gpu.shapes) { gl.deleteVertexArray(s.vao); gl.deleteBuffer(s.buffer); }
         for (const key of gpu.tipKeys) {
             const t = this.tips.get(key);
-            if (!t) continue;
-            t.refs--;
-            if (t.refs <= 0) { gl.deleteTexture(t.tex); this.tips.delete(key); }
+            if (t) t.refs = Math.max(0, t.refs - 1);
         }
+        this.trimIdleTips();
     }
 
     private upload(geom: StrokeGeometry): GpuGeometry {
         const existing = geom.gpu as GpuGeometry | null;
         if (existing && existing.version === geom.version) return existing;
-        if (existing) this.releaseGpu(existing);
 
         const gl = this.gl;
         const gpu: GpuGeometry = { version: geom.version, batches: [], shapes: [], tipKeys: [] };
@@ -285,9 +303,14 @@ export class WebGL2Renderer implements TipRegistry, GeometryDisposer {
             addBatch(STAMP_MODE.INK, ink.instances, { fibers, fiberCount: n });
         }
         for (const tip of geom.tips.values()) {
-            const entry = this.tips.get(tip.key);
-            if (!entry) continue; // punta perdida (no debería ocurrir)
+            let entry = this.tips.get(tip.key);
+            if (!entry) {
+                // Descartada por el LRU: re-registrar desde la fuente del lote
+                this.ensureTip(tip.source);
+                entry = this.tips.get(tip.key)!;
+            }
             entry.refs++;
+            entry.lastUsed = ++this.tipClock;
             gpu.tipKeys.push(tip.key);
             addBatch(STAMP_MODE.TIP, tip.instances, { tipKey: tip.key });
         }
@@ -313,6 +336,9 @@ export class WebGL2Renderer implements TipRegistry, GeometryDisposer {
             gpu.shapes.push({ kind: shape.kind, vao, buffer, count, bbox: shape.bbox, opacity: shape.opacity });
         }
 
+        // Liberar la versión anterior DESPUÉS de tomar las referencias nuevas:
+        // si no, la punta compartida llega a 0 refs y se pierde entre medias.
+        if (existing) this.releaseGpu(existing);
         geom.gpu = gpu;
         return gpu;
     }
@@ -357,6 +383,20 @@ export class WebGL2Renderer implements TipRegistry, GeometryDisposer {
     }
 
     // ── Estado GL ────────────────────────────────────────────────────────
+
+    /** Textura 1×1 transparente para la unidad 0 cuando el modo no muestrea. */
+    private placeholderTex: WebGLTexture | null = null;
+
+    private unbindSampler(): void {
+        const gl = this.gl;
+        if (!this.placeholderTex) {
+            this.placeholderTex = gl.createTexture()!;
+            gl.bindTexture(gl.TEXTURE_2D, this.placeholderTex);
+            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+        }
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, this.placeholderTex);
+    }
 
     private setBlend(mode: BlendMode): void {
         const gl = this.gl;
@@ -416,6 +456,8 @@ export class WebGL2Renderer implements TipRegistry, GeometryDisposer {
             gl.uniform1f(p.loc('u_opacity'), 1);
             gl.uniform3f(p.loc('u_color'), geom.color[0], geom.color[1], geom.color[2]);
             gl.uniform1i(p.loc('u_tip'), 0);
+            gl.uniform1f(p.loc('u_grain'), geom.grain);
+            gl.uniform1f(p.loc('u_grainScale'), geom.grainScale);
 
             for (const b of gpu.batches) {
                 gl.uniform1i(p.loc('u_mode'), b.mode);
@@ -424,7 +466,13 @@ export class WebGL2Renderer implements TipRegistry, GeometryDisposer {
                     if (!t) continue;
                     gl.activeTexture(gl.TEXTURE0);
                     gl.bindTexture(gl.TEXTURE_2D, t.tex);
-                } else if (b.mode === STAMP_MODE.INK) {
+                } else {
+                    // u_tip existe en el programa aunque el modo no lo muestree: si la
+                    // unidad 0 conserva la textura del target (p.ej. la capa compuesta en
+                    // el frame anterior) WebGL detecta un feedback loop y DESCARTA el draw.
+                    this.unbindSampler();
+                }
+                if (b.mode === STAMP_MODE.INK) {
                     gl.uniform4fv(p.loc('u_fibers'), b.fibers ?? this.fiberScratch);
                     gl.uniform1i(p.loc('u_fiberCount'), b.fiberCount ?? 0);
                 }
@@ -499,7 +547,9 @@ export class WebGL2Renderer implements TipRegistry, GeometryDisposer {
             gl.uniform1f(p.loc('u_pxLocal'), pxLocal);
             gl.uniform1f(p.loc('u_opacity'), 1);
             gl.uniform3f(p.loc('u_color'), 1, 1, 1);
+            gl.uniform1f(p.loc('u_grain'), 0);
             gl.uniform1i(p.loc('u_mode'), STAMP_MODE.ELLIPSE);
+            this.unbindSampler();
             gl.bindVertexArray(shape.vao);
             gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, shape.count);
             gl.bindVertexArray(null);
@@ -514,7 +564,7 @@ export class WebGL2Renderer implements TipRegistry, GeometryDisposer {
     }
 
     /** Dibuja una imagen del moodboard (quad texturizado con su matriz). */
-    public drawImageItem(target: RenderTexture, item: SceneItem, M: ArrayLike<number>, opacity = 1): boolean {
+    public drawImageItem(target: RenderTexture, item: SceneItem, M: ArrayLike<number>, opacity = 1, blend: StrokeBlend = 'over'): boolean {
         const tex = this.imageTexture(item);
         if (!tex) return false;
         const gl = this.gl;
@@ -528,13 +578,14 @@ export class WebGL2Renderer implements TipRegistry, GeometryDisposer {
         gl.bufferSubData(gl.ARRAY_BUFFER, 0, inst);
 
         target.bind();
-        this.setBlend('over');
+        this.setBlend(blend);
         const p = this.stampProg;
         p.use();
         gl.uniformMatrix3fv(p.loc('u_matrix'), false, Mat2DUtils.toMat3(M, this.mat3));
         gl.uniform2f(p.loc('u_resolution'), target.width, target.height);
         gl.uniform1f(p.loc('u_pxLocal'), 1e-4); // sin margen AA: bordes nítidos
         gl.uniform1f(p.loc('u_opacity'), 1);
+        gl.uniform1f(p.loc('u_grain'), 0);
         gl.uniform1i(p.loc('u_mode'), STAMP_MODE.TIP);
         gl.uniform1i(p.loc('u_tip'), 0);
         gl.activeTexture(gl.TEXTURE0);

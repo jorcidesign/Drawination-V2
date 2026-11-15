@@ -72,6 +72,11 @@ export class CanvasEngine {
     private floatingMatrix: Mat2D = [1, 0, 0, 1, 0, 0];
     private floatingDirty = false;
     private dimLayer: number | null = null;
+    /**
+     * Snapshot CPU del framebuffer compuesto para el cuentagotas: una sola lectura
+     * gl.readPixels (síncrona) por cambio de contenido, en lugar de una por pointermove.
+     */
+    private colorSnapshot: { w: number; h: number; px: Uint8Array } | null = null;
 
     private overlays = new Map<string, OverlayPainter>();
     private backgroundPreview: string | null = null;
@@ -126,7 +131,7 @@ export class CanvasEngine {
 
     public attachViewport(viewport: ViewportManager): void {
         this.viewport = viewport;
-        viewport.onChange(() => this.requestRender());
+        viewport.onChange(() => { this.colorSnapshot = null; this.requestRender(); });
         this.requestRender();
     }
 
@@ -316,6 +321,10 @@ export class CanvasEngine {
             : new Set<number>(this.dirtyLayers);
         this.allDirty = false;
         this.dirtyLayers.clear();
+        // Cualquier cambio de píxeles invalida el snapshot del cuentagotas
+        if (layersToRender.size > 0 || liveLayers.size > 0 || (this.floatingIds && this.floatingDirty)) {
+            this.colorSnapshot = null;
+        }
 
         let missingIds: string[] = [];
         for (const layer of layersToRender) {
@@ -345,13 +354,26 @@ export class CanvasEngine {
             const floatTarget = this.surface.floatingTarget();
             floatTarget.clear();
             const fcam = Mat2DUtils.multiply(camera, this.floatingMatrix);
+            const floatLayers = new Set<number>();
             for (const item of this.scene.items) {
-                if (!this.floatingIds.has(item.id)) continue;
-                const M = item.matrix ? Mat2DUtils.multiply(fcam, item.matrix) : fcam;
-                if (item.kind === 'image') { this.renderer.drawImageItem(floatTarget, item, M); continue; }
-                const geom = this.geometry.get(item);
-                if (!geom) { missingIds.push(item.id); continue; }
-                this.renderer.drawGeometry(this.surface, floatTarget, geom, M);
+                if (this.floatingIds.has(item.id)) {
+                    floatLayers.add(item.layer);
+                    const M = item.matrix ? Mat2DUtils.multiply(fcam, item.matrix) : fcam;
+                    if (item.kind === 'image') { this.renderer.drawImageItem(floatTarget, item, M); continue; }
+                    const geom = this.geometry.get(item);
+                    if (!geom) { missingIds.push(item.id); continue; }
+                    this.renderer.drawGeometry(this.surface, floatTarget, geom, M);
+                } else if (floatLayers.has(item.layer) && item.event.type !== 'ERASE' &&
+                    item.worldBBox.maxX >= region.minX && item.worldBBox.minX <= region.maxX &&
+                    item.worldBBox.maxY >= region.minY && item.worldBBox.minY <= region.maxY) {
+                    // Oclusión por orden Z: lo que está por ENCIMA de la selección
+                    // en su capa (en su sitio, sin la matriz flotante) recorta la
+                    // selección levantada → Organizar se ve sin salir del handle.
+                    const M = item.matrix ? Mat2DUtils.multiply(camera, item.matrix) : camera;
+                    if (item.kind === 'image') { this.renderer.drawImageItem(floatTarget, item, M, 1, 'erase'); continue; }
+                    const geom = this.geometry.get(item);
+                    if (geom) this.renderer.drawGeometry(this.surface, floatTarget, geom, M, 'erase');
+                }
             }
         }
         this.floatingDirty = false;
@@ -455,42 +477,59 @@ export class CanvasEngine {
 
     /** Color compuesto (fondo + capas visibles) bajo un punto en px CSS. */
     public pickColor(cssX: number, cssY: number): string {
-        // El drawing buffer sólo es legible en la misma tarea en que se dibujó
-        this.renderFrame();
-        const dpr = window.devicePixelRatio || 1;
-        const x = Math.max(0, Math.min(this.glCanvas.width - 1, Math.floor(cssX * dpr)));
-        const y = Math.max(0, Math.min(this.glCanvas.height - 1, this.glCanvas.height - 1 - Math.floor(cssY * dpr)));
-        const px = this.renderer.readPixels(null, x, y, 1, 1);
+        const { pixels: px } = this.pickPatch(cssX, cssY, 0);
         return '#' + [px[0], px[1], px[2]].map(v => v.toString(16).padStart(2, '0')).join('');
+    }
+
+    /** Descarta el snapshot del cuentagotas (p.ej. al desactivar la herramienta). */
+    public releaseColorSnapshot(): void {
+        this.colorSnapshot = null;
+    }
+
+    /**
+     * Garantiza un snapshot vigente del framebuffer compuesto. Sólo cuando el
+     * contenido cambió se fuerza un frame y se lee todo el buffer de una vez
+     * (el drawing buffer sólo es legible en la misma tarea en que se dibujó).
+     */
+    private ensureColorSnapshot(): { w: number; h: number; px: Uint8Array } {
+        const pending = this.allDirty || this.dirtyLayers.size > 0 || this.lives.length > 0 || this.floatingDirty;
+        if (this.colorSnapshot && !pending) return this.colorSnapshot;
+        // Hay cambios pendientes (o no hay snapshot): dibujar y leer en la misma tarea
+        this.renderFrame();
+        if (this.colorSnapshot) return this.colorSnapshot;
+        const w = this.glCanvas.width, h = this.glCanvas.height;
+        const px = this.renderer.readPixels(null, 0, 0, w, h);
+        this.colorSnapshot = { w, h, px };
+        return this.colorSnapshot;
     }
 
     /**
      * Parche (2r+1)² de píxeles de dispositivo centrado en un punto CSS, en orden
      * de filas de arriba hacia abajo (RGBA). Para la lupa del cuentagotas.
+     * Lee del snapshot CPU: O(r²) por llamada, sin sincronizar con la GPU.
      * Los píxeles fuera del framebuffer quedan transparentes.
      */
     public pickPatch(cssX: number, cssY: number, r: number): { size: number; pixels: Uint8Array } {
-        this.renderFrame();
+        const snap = this.ensureColorSnapshot();
         const dpr = window.devicePixelRatio || 1;
-        const W = this.glCanvas.width, H = this.glCanvas.height;
         const size = 2 * r + 1;
         const cx = Math.floor(cssX * dpr);
-        const cyTop = Math.floor(cssY * dpr);
+        const cy = Math.floor(cssY * dpr);
         const out = new Uint8Array(size * size * 4);
-
-        // Rectángulo pedido (coordenadas GL, origen abajo) recortado al framebuffer
-        const x0 = cx - r, y0 = (H - 1 - cyTop) - r;
-        const rx0 = Math.max(0, x0), ry0 = Math.max(0, y0);
-        const rx1 = Math.min(W, x0 + size), ry1 = Math.min(H, y0 + size);
-        if (rx1 <= rx0 || ry1 <= ry0) return { size, pixels: out };
-
-        const w = rx1 - rx0, h = ry1 - ry0;
-        const src = this.renderer.readPixels(null, rx0, ry0, w, h);
-        for (let j = 0; j < h; j++) {
-            const glRow = ry0 + j;
-            const outRow = size - 1 - (glRow - y0); // invertir a orden de pantalla
-            const outCol = rx0 - x0;
-            out.set(src.subarray(j * w * 4, (j + 1) * w * 4), (outRow * size + outCol) * 4);
+        for (let j = 0; j < size; j++) {
+            const sy = cy - r + j;                 // fila de pantalla (arriba → abajo)
+            if (sy < 0 || sy >= snap.h) continue;
+            const glRow = snap.h - 1 - sy;         // readPixels: origen abajo
+            for (let i = 0; i < size; i++) {
+                const sx = cx - r + i;
+                if (sx < 0 || sx >= snap.w) continue;
+                const src = (glRow * snap.w + sx) * 4;
+                const dst = (j * size + i) * 4;
+                out[dst] = snap.px[src];
+                out[dst + 1] = snap.px[src + 1];
+                out[dst + 2] = snap.px[src + 2];
+                out[dst + 3] = snap.px[src + 3];
+            }
         }
         return { size, pixels: out };
     }

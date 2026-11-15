@@ -1,6 +1,7 @@
 // src/app/WorkspaceController.ts
 
 import type { CanvasEngine } from '../core/engine/CanvasEngine';
+import { Cursors } from '../ui/Cursors';
 import type { InputManager } from '../input/InputManager';
 import type { ShortcutManager } from '../input/ShortcutManager';
 import type { HistoryManager, TimelineEvent } from '../history/HistoryManager';
@@ -98,12 +99,30 @@ export class WorkspaceController {
             if (e.ctrlKey || e.metaKey) {
                 const factor = Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.05 : 0.0025));
                 this.viewport.zoomBy(factor, pt.x, pt.y);
+                this._flashCursor(factor >= 1 ? Cursors.zoomIn : Cursors.zoomOut);
             } else {
                 const k = e.deltaMode === 1 ? 16 : 1;
                 const dx = e.shiftKey && e.deltaX === 0 ? e.deltaY : e.deltaX;
                 const dy = e.shiftKey && e.deltaX === 0 ? 0 : e.deltaY;
                 this.viewport.pan(-dx * k, -dy * k);
             }
+        };
+    }
+
+    private _cursorRestore: { timer: ReturnType<typeof setTimeout>; cursor: string } | null = null;
+
+    /** Cursor transitorio (zoom con rueda) que luego restaura el de la herramienta. */
+    private _flashCursor(cursor: string): void {
+        const el = this.engine.container;
+        if (this._cursorRestore) clearTimeout(this._cursorRestore.timer);
+        const original = this._cursorRestore?.cursor ?? el.style.cursor;
+        el.style.cursor = cursor;
+        this._cursorRestore = {
+            cursor: original,
+            timer: setTimeout(() => {
+                if (el.style.cursor === cursor) el.style.cursor = original;
+                this._cursorRestore = null;
+            }, 220),
         };
     }
 

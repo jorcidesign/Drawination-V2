@@ -43,7 +43,17 @@ Implementado y compilando (`npm run build` OK); arranque verificado en Firefox h
 - Moodboard: `core/images/ImageImporter.ts` (botón, Drag & Drop, Ctrl+V), eventos `IMAGE`.
 - Timelapse Dual: `history/timelapse/TimelapseSequence.ts` (prefijos del spine), `TimelapseViewer` (en vivo), `ExportManager` (PNG/video por Artboard).
 
+### Iteración 2 (correcciones + RE de Concepts)
+- **Pinceles**: texturas de punta con refcount + retención LRU (ya no se borran entre `releaseGpu`/`upload`); sampler de la unidad 0 desligado en modos sin textura (feedback loop que descartaba elipse/tinta/cápsula). Los 8 pinceles pintan en vivo 1:1 con el resultado final.
+- **Cuentagotas**: snapshot CPU del framebuffer invalidado por cambios de contenido/cámara (~0.05 ms por muestra); `Alt` mantenido = cuentagotas temporal.
+- **Cursores**: `ui/Cursors.ts` (grab/grabbing, zoom-in/out, rotación SVG).
+- **Nudge suave**: subdivisión adaptativa (≤ R/7) de los segmentos bajo el pincel + relajación laplaciana ponderada por la caída (inspirado en `NudgeSliceRenderer`/`SliceState`).
+- **Organizar (orden Z)**: evento `ZORDER` (`front`/`forward`/`backward`/`back`) aplicado declarativamente en `computeTimelineState` → Undo/Redo y Timelapse. HelpBar + `Ctrl(+Shift)+[`/`]`. Los `ERASE` no cuentan como nivel. La selección flotante se recorta con lo que queda por encima en su capa.
+- **Grano de papel** (`CustomStampStrokeGrain`: GrainTexture/GrainZoom): ruido procedural en espacio local del trazo para lápiz y carboncillo (`paperGrain`, `paperGrainScale` en el perfil), con desvanecimiento sub-píxel.
+- **Capas**: no se pinta/empuja sobre capas bloqueadas u ocultas (`ThisLayerIsLocked`/`ThisLayerIsHidden`).
+
 ### Limitaciones conocidas
+- Al cambiar el orden Z de un trazo por encima de un `ERASE` que lo afectaba, el borrado deja de aplicarse (el borrado es ráster por capa).
 - Duplicar (`SELECTION_DUPLICATE`) aún no clona imágenes (sólo trazos).
 - `CanvasEngine.preloadImages` usa sondeo; conviene sustituirlo por promesas del renderer.
 - El preview del Nudge reconstruye la `Scene` por frame (O(n)); suficiente para V1, optimizable con overrides en el motor.
