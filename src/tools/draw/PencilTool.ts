@@ -51,23 +51,7 @@ export class PencilTool implements ITool {
     }
 
     public async onPointerUp(_data: PointerData) {
-<<<<<<< HEAD
         await this.session.end();
-=======
-        if (!this.drawing) return;
-        this.drawing = false;
-        if (this.ctx.activeBrush.profile.renderer === 'fill') this.ctx.engine.clearPaintingCanvas();
-        this.ctx.activeBrush.endStroke(this.ctx.engine.paintingContext);
-        this.ctx.engine.commitPaintingCanvas();
-
-        const event = await this.ctx.history.commitStroke();
-        if (event) {
-            await this.ctx.storage.saveEvent(event);
-            event.isSaved = true;
-            this.ctx.history.enforceRamLimit();
-        }
-        ObjectPool.reset();
->>>>>>> develop
     }
 }
 

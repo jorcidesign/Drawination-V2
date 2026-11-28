@@ -280,21 +280,4 @@ export class CharcoalRenderer implements IBrushRenderer {
         ctx.arcTo(x, y, x + r, y, r);
         ctx.closePath();
     }
-<<<<<<< HEAD
-=======
-
-    public rebuildStroke(ctx: CanvasRenderingContext2D, _profile: IBrushProfile, _color: string, _points: StrokePoint[], helpers: any): void {
-        const offCtx = helpers.getOffscreenCanvas(ctx.canvas.width, ctx.canvas.height);
-
-        helpers.simulateDrawing(offCtx);
-
-        ctx.save();
-        ctx.globalAlpha = 1.0;
-        ctx.globalCompositeOperation = 'source-over';
-        ctx.drawImage(offCtx.canvas, 0, 0);
-        ctx.restore();
-
-        offCtx.clearRect(0, 0, offCtx.canvas.width, offCtx.canvas.height);
-    }
->>>>>>> develop
 }
