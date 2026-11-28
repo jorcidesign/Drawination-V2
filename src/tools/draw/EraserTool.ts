@@ -53,22 +53,7 @@ export class EraserTool implements ITool {
     }
 
     public async onPointerUp(_data: PointerData) {
-<<<<<<< HEAD
         await this.session.end();
-=======
-        if (!this.drawing) return;
-        this.drawing = false;
-
-        this.ctx.activeBrush.endStroke(this.ctx.engine.getActiveLayerContext());
-
-        const event = await this.ctx.history.commitStroke();
-        if (event) {
-            await this.ctx.storage.saveEvent(event);
-            event.isSaved = true;
-            this.ctx.history.enforceRamLimit();
-        }
-        ObjectPool.reset();
->>>>>>> develop
     }
 }
 

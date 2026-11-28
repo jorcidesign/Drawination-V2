@@ -139,23 +139,6 @@ export class AirbrushRenderer implements IBrushRenderer {
         // Renderizado puro, sin estado residual
     }
 
-<<<<<<< HEAD
-=======
-    public rebuildStroke(ctx: CanvasRenderingContext2D, _profile: IBrushProfile, _color: string, _points: StrokePoint[], helpers: RebuildHelpers): void {
-        const offCtx = helpers.getOffscreenCanvas(ctx.canvas.width, ctx.canvas.height);
-
-        helpers.simulateDrawing(offCtx);
-
-        ctx.save();
-        ctx.globalAlpha = 1.0;
-        ctx.globalCompositeOperation = 'source-over';
-        ctx.drawImage(offCtx.canvas, 0, 0);
-        ctx.restore();
-
-        offCtx.clearRect(0, 0, offCtx.canvas.width, offCtx.canvas.height);
-    }
-
->>>>>>> develop
     private hexToRgb(hex: string): string {
         const r = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
         return r

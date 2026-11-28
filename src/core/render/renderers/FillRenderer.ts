@@ -10,11 +10,7 @@ export class FillRenderer implements IBrushRenderer {
     private stabilizer = new WeightedStabilizer();
 
     public beginStroke(_profile: IBrushProfile, _color: string, startPt: BasePoint): void {
-<<<<<<< HEAD
         this.stabilizer.reset(startPt);
-=======
-        this.inputBuffer = [startPt];
->>>>>>> develop
     }
 
     public stamp() { }
@@ -68,23 +64,4 @@ export class FillRenderer implements IBrushRenderer {
         if (points.length < 3) return;
         sink.polygon(this._buildSmoothPolygon(points), profile.baseOpacity);
     }
-<<<<<<< HEAD
 }
-=======
-
-    // === FIX CRÍTICO: Aislar la simulación ===
-    public rebuildStroke(ctx: CanvasRenderingContext2D, profile: IBrushProfile, _color: string, _points: StrokePoint[], helpers: RebuildHelpers): void {
-        const offCtx = helpers.getOffscreenCanvas(ctx.canvas.width, ctx.canvas.height);
-
-        helpers.simulateDrawing(offCtx);
-
-        ctx.save();
-        ctx.globalAlpha = 1.0;
-        ctx.globalCompositeOperation = profile.blendMode;
-        ctx.drawImage(offCtx.canvas, 0, 0);
-        ctx.restore();
-
-        offCtx.clearRect(0, 0, offCtx.canvas.width, offCtx.canvas.height);
-    }
-}
->>>>>>> develop
