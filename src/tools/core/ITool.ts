@@ -10,22 +10,8 @@ import type { SelectionManager } from '../../core/selection/SelectionManager';
 import type { CanvasRebuilder } from '../../core/render/CanvasRebuilder';
 import type { UndoRedoController } from '../../history/UndoRedoController';
 
-export interface IEngineForCommands {
-    readonly width: number;
-    readonly height: number;
-    readonly container: HTMLElement;
-    clearActiveLayer(): void;
-    clearPaintingCanvas(): void;
-    getActiveLayerContext(): CanvasRenderingContext2D;
-}
-
-export interface CommandContext {
-    rebuilder: { rebuild(brush: any): Promise<void> };
-    selection: { setSelection(ids: Set<string>, bbox: any): void; clear(): void };
-    eventBus: { emit(event: string, payload?: any): void };
-    activeBrush: any;
-    engine: IEngineForCommands;
-}
+// Contratos de comandos: definidos en history/commands/ICommand (fuente única)
+export type { IEngineForCommands, CommandContext } from '../../history/commands/ICommand';
 
 export interface ToolContext {
     engine: CanvasEngine;

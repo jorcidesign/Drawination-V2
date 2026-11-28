@@ -15,6 +15,8 @@ export const PencilProfile: IBrushProfile = {
 
     renderer: 'basic',
     textureType: 'pencil-grain',
+    paperGrain: 0.55,
+    paperGrainScale: 1.5,
 
     spacing: 0.11,
     angle: 0,

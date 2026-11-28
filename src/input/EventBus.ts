@@ -30,6 +30,7 @@ export interface AppEventMap {
     'SELECTION_DUPLICATE': void;
     'SELECTION_FLIP_H': void;
     'SELECTION_FLIP_V': void;
+    'SELECTION_ZORDER': import('../history/TimelineTypes').ZOrderAction;
     'HISTORY_RESTORED': { event: TimelineEvent; action: 'UNDO' | 'REDO' };
     'REQUEST_TRANSFORM_HANDLE_REFRESH': { targetIds: string[] };
     'HIDE_UNDONE': { targetIds: string[] };

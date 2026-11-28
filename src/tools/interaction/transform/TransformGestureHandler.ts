@@ -24,6 +24,7 @@
 // Así, el interior siempre es drag aunque esté cerca de una esquina.
 
 import type { BoundingBox } from '../../../core/math/BoundingBox';
+import { HANDLE_ROTATE_OFFSET, HANDLE_ROTATE_R, HANDLE_SCALE_R } from './TransformHandleRenderer';
 
 export type HitZone =
     | { kind: 'scale'; cornerX: number; cornerY: number; pivotX: number; pivotY: number }
@@ -49,10 +50,10 @@ export class TransformGestureHandler {
         bbox: BoundingBox,
         zoom: number
     ): HitZone {
-        // Estos valores deben coincidir exactamente con TransformHandleRenderer
-        const SCALE_R = 6 / zoom;
-        const ROTATE_R = 5 / zoom;
-        const ROTATE_OFFSET = 20 / zoom;
+        // Mismas constantes (px de pantalla) que TransformHandleRenderer, llevadas a mundo
+        const SCALE_R = HANDLE_SCALE_R / zoom;
+        const ROTATE_R = HANDLE_ROTATE_R / zoom;
+        const ROTATE_OFFSET = HANDLE_ROTATE_OFFSET / zoom;
         // Radio de hit algo más generoso que el visual para facilitar la interacción
         const SCALE_HIT = SCALE_R + 6 / zoom;
         const ROTATE_HIT = ROTATE_R + 8 / zoom;

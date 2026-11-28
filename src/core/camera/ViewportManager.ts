@@ -1,6 +1,15 @@
 // src/core/camera/ViewportManager.ts
 
 import type { EventBus } from '../../input/EventBus';
+import type { Mat2D } from '../math/Mat2D';
+import type { BoundingBox } from '../math/BoundingBox';
+
+// V1 (Infinite Canvas): el viewport ya no aplica un CSS transform sobre bitmaps
+// fijos. Es una cámara 2D pura (x, y, zoom, angle, scaleX) cuya matriz
+// mundo → pantalla se inyecta directamente en los shaders WebGL2.
+// La semántica de x/y/zoom/angle es idéntica a la versión CSS:
+//   screen = translate(x, y) · scale(zoom·scaleX, zoom) · rotate(angle) · world
+export interface FitRect { x: number; y: number; width: number; height: number }
 
 export class ViewportManager {
     public x: number = 0;
@@ -9,8 +18,8 @@ export class ViewportManager {
     public angle: number = 0;
     public scaleX: number = 1;
 
-    private container: HTMLElement;
     private eventBus: EventBus | null = null;
+    private listeners: Array<() => void> = [];
 
     private readonly MIN_ZOOM = 0.1;
     private readonly MAX_ZOOM = 30.0;
@@ -22,13 +31,10 @@ export class ViewportManager {
     private readonly PADDING = 32;
 
     private _userHasNavigated = false;
-    private _canvasWidth = 1180;
-    private _canvasHeight = 1180;
+    private _fitRect: FitRect = { x: 0, y: 0, width: 1180, height: 1180 };
     private _resizeHandler: () => void;
 
-    constructor(container: HTMLElement) {
-        this.container = container;
-        this.applyTransform();
+    constructor() {
 
         let resizeTimer: ReturnType<typeof setTimeout>;
         this._resizeHandler = () => {
@@ -40,6 +46,38 @@ export class ViewportManager {
 
     public setEventBus(bus: EventBus): void {
         this.eventBus = bus;
+    }
+
+    /** Suscribe un listener a cualquier cambio de cámara (pan/zoom/rotación/resize). */
+    public onChange(listener: () => void): void {
+        this.listeners.push(listener);
+    }
+
+    /** Matriz mundo → pantalla (px CSS) en formato [a, b, c, d, e, f]. */
+    public getWorldToScreen(): Mat2D {
+        const rad = this.angle * Math.PI / 180;
+        const cos = Math.cos(rad);
+        const sin = Math.sin(rad);
+        const sx = this.zoom * this.scaleX;
+        const sy = this.zoom;
+        return [sx * cos, sy * sin, -sx * sin, sy * cos, this.x, this.y];
+    }
+
+    public canvasToScreen(worldX: number, worldY: number): { x: number; y: number } {
+        const m = this.getWorldToScreen();
+        return { x: m[0] * worldX + m[2] * worldY + m[4], y: m[1] * worldX + m[3] * worldY + m[5] };
+    }
+
+    /** AABB en mundo de la región visible (para viewport culling). */
+    public getVisibleWorldBounds(screenW = window.innerWidth, screenH = window.innerHeight): BoundingBox {
+        const pts = [
+            this.screenToCanvas(0, 0), this.screenToCanvas(screenW, 0),
+            this.screenToCanvas(0, screenH), this.screenToCanvas(screenW, screenH),
+        ];
+        return {
+            minX: Math.min(...pts.map(p => p.x)), minY: Math.min(...pts.map(p => p.y)),
+            maxX: Math.max(...pts.map(p => p.x)), maxY: Math.max(...pts.map(p => p.y)),
+        };
     }
 
     // ── Navegación manual ─────────────────────────────────────────────────
@@ -93,7 +131,7 @@ export class ViewportManager {
         this.angle = 0;
         this.scaleX = 1;
         this._userHasNavigated = false;
-        this._centerXY(this._canvasWidth, this._canvasHeight);
+        this._centerXY(this._fitRect);
         this.applyTransform();
         this._emitChanged();
     }
@@ -143,8 +181,14 @@ export class ViewportManager {
     // ── Reset completo (nuevo proyecto / arranque) ────────────────────────
     // Calcula el zoom fit y centra. Resetea el flag de navegación.
     public reset(canvasWidth: number, canvasHeight: number): void {
-        this._canvasWidth = canvasWidth;
-        this._canvasHeight = canvasHeight;
+        this.fitRect({ x: 0, y: 0, width: canvasWidth, height: canvasHeight });
+    }
+
+    /** Encuadra un rectángulo del mundo (p.ej. el Artboard flotante). */
+    public fitRect(rect: FitRect): void {
+        this._fitRect = { ...rect };
+        const canvasWidth = rect.width;
+        const canvasHeight = rect.height;
         this._userHasNavigated = false;
         this.angle = 0;
         this.scaleX = 1;
@@ -152,9 +196,9 @@ export class ViewportManager {
         // Calcular zoom fit aquí — reset sí calcula zoom, setZoom no
         const availW = window.innerWidth - this.UI_LEFT - this.UI_RIGHT - this.PADDING * 2;
         const availH = window.innerHeight - this.UI_TOP - this.UI_BOTTOM - this.PADDING * 2;
-        this.zoom = Math.min(1, availW / canvasWidth, availH / canvasHeight);
+        this.zoom = Math.max(this.MIN_ZOOM, Math.min(1, availW / canvasWidth, availH / canvasHeight));
 
-        this._centerXY(canvasWidth, canvasHeight);
+        this._centerXY(this._fitRect);
         this.applyTransform();
         this._emitChanged();
     }
@@ -163,7 +207,7 @@ export class ViewportManager {
     private _onWindowResize(): void {
         if (!this._userHasNavigated) {
             // Posición neutral — recalcular zoom fit y re-centrar
-            this.reset(this._canvasWidth, this._canvasHeight);
+            this.fitRect(this._fitRect);
             return;
         }
 
@@ -186,14 +230,15 @@ export class ViewportManager {
 
     // ── Centrar x/y dado el zoom actual ──────────────────────────────────
     // CONTRATO: nunca modifica this.zoom. Solo calcula x/y.
-    private _centerXY(canvasWidth: number, canvasHeight: number): void {
+    // (angle = 0 y scaleX = 1 en todos los llamadores)
+    private _centerXY(rect: FitRect): void {
         const availW = window.innerWidth - this.UI_LEFT - this.UI_RIGHT - this.PADDING * 2;
         const availH = window.innerHeight - this.UI_TOP - this.UI_BOTTOM - this.PADDING * 2;
         const centerX = this.UI_LEFT + this.PADDING + availW / 2;
         const centerY = this.UI_TOP + this.PADDING + availH / 2;
 
-        this.x = Math.round(centerX - (canvasWidth * this.zoom) / 2);
-        this.y = Math.round(centerY - (canvasHeight * this.zoom) / 2);
+        this.x = Math.round(centerX - (rect.x + rect.width / 2) * this.zoom);
+        this.y = Math.round(centerY - (rect.y + rect.height / 2) * this.zoom);
     }
 
     private _emitChanged(): void {
@@ -203,11 +248,9 @@ export class ViewportManager {
         });
     }
 
+    /** Notifica a los suscriptores (el motor WebGL re-renderiza con la nueva matriz). */
     public applyTransform() {
-        this.container.style.transform =
-            `translate3d(${this.x}px, ${this.y}px, 0) ` +
-            `scale(${this.zoom * this.scaleX}, ${this.zoom}) ` +
-            `rotate(${this.angle}deg)`;
+        for (const l of this.listeners) l();
     }
 
     public destroy(): void {

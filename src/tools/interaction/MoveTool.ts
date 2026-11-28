@@ -1,24 +1,14 @@
 // src/tools/interaction/MoveTool.ts
 //
-// Mueve visualmente todos los píxeles de la capa activa.
+// Mueve TODO el contenido de la capa activa.
 //
-// REVERTIDO: eliminado commitTransform() con todos los IDs.
+// V1 (WebGL2): el movimiento es un evento TRANSFORM sobre todos los ítems de la
+// capa (trazos, borrados e imágenes). Como los ERASE de la capa reciben la misma
+// matriz que los STROKE que borran, la relación espacial se conserva: el
+// problema de la versión Canvas2D ("el borrado se descose") desaparece porque
+// el borrado ya no es una máscara global sino geometría dentro del mismo FBO.
 //
-// POR QUÉ commitTransform() rompía el borrador:
-//   Los trazos ERASE usan destination-out (máscara de borrado).
-//   Cuando commitTransform() aplica una traslación [1,0,0,1,dx,dy] a su ID,
-//   computeTimelineState() acumula esa matriz en transforms.get(eraseId).
-//   En el rebuild, EraseCommand.execute() aplica ctx.transform(matrix) antes de dibujar.
-//   Resultado: la máscara de borrado se desplaza, pero el stroke original que borraba
-//   sigue en su posición original → el borrado "se descose" visualmente.
-//   Este problema no tiene solución limpia con el approach de matriz por trazo.
-//
-// SOLUCIÓN CORRECTA (Fase 4):
-//   Implementar LAYER_MOVE como evento bitmap (mueve el canvas completo,
-//   no trazo por trazo). De esa forma los ERASEs mantienen su relación
-//   espacial con los STROKEs que borran.
-//
-// POR AHORA: movimiento visual sin historial. Funcional para uso normal.
+// Preview: selección flotante del motor (FBO aparte con la matriz del gesto).
 
 import type { ITool, ToolContext } from '../core/ITool';
 import type { PointerData } from '../../input/InputManager';
@@ -28,59 +18,69 @@ export class MoveTool implements ITool {
     public readonly id = 'move';
     private ctx: ToolContext;
     private moving = false;
-    private startX = 0;
-    private startY = 0;
-    private snapshot: ImageBitmap | null = null;
-    private activeCanvas: HTMLCanvasElement | null = null;
+    private startWorld = { x: 0, y: 0 };
+    private ids: string[] = [];
+    private matrix: number[] = [1, 0, 0, 1, 0, 0];
 
     constructor(ctx: ToolContext) { this.ctx = ctx; }
 
     public isBusy() { return this.moving; }
     public onActivate() { this.ctx.engine.container.style.cursor = 'move'; }
-    public onDeactivate() { this.moving = false; }
 
-    public async onPointerDown(data: PointerData) {
+    public onDeactivate() {
+        if (this.moving) void this.finish();
+    }
+
+    public onPointerDown(data: PointerData) {
+        const state = this.ctx.history.getState();
+        const layer = state.derivedActiveLayerIndex;
+        if (state.layersState.get(layer)?.locked) {
+            console.info('🔒 Capa bloqueada. Movimiento ignorado.');
+            return;
+        }
+
+        const items = this.ctx.engine.getScene().itemsByLayer.get(layer) ?? [];
+        if (items.length === 0) return;
+
+        this.ids = items.map(it => it.id);
         this.moving = true;
-        this.startX = data.x;
-        this.startY = data.y;
-        this.activeCanvas = this.ctx.engine.getActiveLayerContext().canvas;
-        this.snapshot = await createImageBitmap(this.activeCanvas);
-        this.activeCanvas.style.opacity = '0';
-        this.ctx.engine.paintingContext.drawImage(this.snapshot, 0, 0);
+        this.matrix = [1, 0, 0, 1, 0, 0];
+        this.startWorld = this.ctx.viewport.screenToCanvas(data.x, data.y);
+        // Sin atenuación: la capa queda vacía mientras todo su contenido flota
+        this.ctx.engine.setFloatingSelection(new Set(this.ids), null);
     }
 
     public onPointerMove(data: PointerData) {
-        if (!this.moving || !this.snapshot) return;
-        const dx = data.x - this.startX;
-        const dy = data.y - this.startY;
-        this.ctx.engine.clearPaintingCanvas();
-        this.ctx.engine.paintingContext.drawImage(this.snapshot, dx, dy);
+        if (!this.moving) return;
+        const p = this.ctx.viewport.screenToCanvas(data.x, data.y);
+        this.matrix = [1, 0, 0, 1, p.x - this.startWorld.x, p.y - this.startWorld.y];
+        this.ctx.engine.setFloatingMatrix(this.matrix);
     }
 
-    public async onPointerUp(data: PointerData) {
-        if (!this.moving || !this.activeCanvas) return;
+    public async onPointerUp(_data: PointerData) {
+        if (!this.moving) return;
+        await this.finish();
+    }
+
+    private async finish(): Promise<void> {
         this.moving = false;
+        const [, , , , dx, dy] = this.matrix;
+        const ids = this.ids;
+        this.ids = [];
 
-        const startCanvas = this.ctx.viewport.screenToCanvas(this.startX, this.startY);
-        const endCanvas = this.ctx.viewport.screenToCanvas(data.x, data.y);
-        const trueDx = endCanvas.x - startCanvas.x;
-        const trueDy = endCanvas.y - startCanvas.y;
-
-        if (Math.abs(trueDx) > 0.5 || Math.abs(trueDy) > 0.5) {
-            const activeCtx = this.ctx.engine.getActiveLayerContext();
-            const temp = document.createElement('canvas');
-            temp.width = this.activeCanvas.width;
-            temp.height = this.activeCanvas.height;
-            temp.getContext('2d')!.drawImage(this.activeCanvas, 0, 0);
-            activeCtx.save();
-            activeCtx.globalCompositeOperation = 'copy';
-            activeCtx.drawImage(temp, trueDx, trueDy);
-            activeCtx.restore();
+        if (Math.abs(dx) <= 0.01 && Math.abs(dy) <= 0.01) {
+            this.ctx.engine.setFloatingSelection(null);
+            return;
         }
 
-        this.ctx.engine.clearPaintingCanvas();
-        this.activeCanvas.style.opacity = '1';
-        this.snapshot = null;
+        const event = await this.ctx.history.commitTransform(ids, this.matrix);
+        // Escena con la nueva matriz + fin de la flotante en el mismo frame
+        this.ctx.rebuilder.syncSceneNow();
+        this.ctx.engine.setFloatingSelection(null);
+
+        await this.ctx.storage.saveEvent(event);
+        event.isSaved = true;
+        this.ctx.history.enforceRamLimit();
     }
 }
 
