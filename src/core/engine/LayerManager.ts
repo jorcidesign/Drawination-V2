@@ -1,7 +1,13 @@
 // src/core/engine/LayerManager.ts
+//
+// V1: las capas son FBOs gestionados por el motor WebGL2. Este manager traduce el
+// estado de capas del timeline (orden, opacidad, visibilidad, creación/borrado,
+// merge) en una nueva Scene y notifica a la UI. Ya no toca estilos CSS.
+
 import type { CanvasEngine } from './CanvasEngine';
 import type { HistoryManager } from '../../history/HistoryManager';
 import type { EventBus } from '../../input/EventBus';
+import { buildSceneFromState } from '../render/gpu/Scene';
 
 export class LayerManager {
     private engine: CanvasEngine;
@@ -20,30 +26,10 @@ export class LayerManager {
         const state = this.history.getState();
 
         this.engine.activeLayerIndex = state.derivedActiveLayerIndex;
-        const createdSet = new Set(state.createdLayers);
-
-        for (let i = 0; i < 10; i++) {
-            const canvas = this.engine.getLayerCanvas(i);
-            const layerState = state.layersState.get(i);
-            const isCreated = createdSet.has(i);
-
-            // Mantener el orden de z-index dinámico
-            const zIndex = state.layerOrder.indexOf(i);
-            canvas.style.zIndex = zIndex.toString();
-
-            // === FIX: Ocultar físicamente las capas que ya no existen en createdLayers ===
-            if (layerState && isCreated) {
-                canvas.style.display = layerState.visible ? 'block' : 'none';
-                canvas.style.opacity = layerState.opacity.toString();
-            } else {
-                canvas.style.display = 'none';
-            }
-        }
-
-        const createdLayers = Array.from(state.createdLayers);
+        this.engine.setScene(buildSceneFromState(state));
 
         this.eventBus.emit('LAYERS_STATE_CHANGED', {
-            createdLayers,
+            createdLayers: Array.from(state.createdLayers),
             layersState: state.layersState,
             activeLayerIndex: state.derivedActiveLayerIndex,
             layerOrder: state.layerOrder

@@ -1,8 +1,8 @@
 // src/tools/draw/PencilTool.ts
 import type { ITool, ToolContext } from '../core/ITool';
 import type { PointerData } from '../../input/InputManager';
-import { ObjectPool } from '../../core/memory/ObjectPool';
 import { ToolRegistry } from '../core/ToolRegistry';
+import { LiveStrokeSession } from './LiveStrokeSession';
 
 declare module '../../input/EventBus' {
     interface AppEventMap {
@@ -13,17 +13,18 @@ declare module '../../input/EventBus' {
 export class PencilTool implements ITool {
     public readonly id = 'pencil';
     private ctx: ToolContext;
-    private drawing: boolean = false;
+    private session: LiveStrokeSession;
 
     constructor(ctx: ToolContext) {
         this.ctx = ctx;
+        this.session = new LiveStrokeSession(ctx);
 
         this.ctx.eventBus.on('SET_TOOL_PENCIL', () => {
             this.ctx.eventBus.emit('REQUEST_TOOL_SWITCH', this.id);
         });
     }
 
-    public isBusy() { return this.drawing; }
+    public isBusy() { return this.session.active; }
 
     public onActivate() {
         this.ctx.engine.container.style.cursor = 'crosshair';
@@ -35,29 +36,24 @@ export class PencilTool implements ITool {
             opacity: this.ctx.activeBrush.profile.baseOpacity,
             minSize: this.ctx.activeBrush.profile.minSize || 1,
             maxSize: this.ctx.activeBrush.profile.maxSize || 100,
-            profileId: this.ctx.activeBrush.profile.id // <--- FIX: Envía el profileId
+            profileId: this.ctx.activeBrush.profile.id
         });
     }
 
-    public onDeactivate() { this.drawing = false; }
+    public onDeactivate() { this.session.abort(); }
 
     public onPointerDown(data: PointerData) {
-        this.drawing = true;
-        const canvasPos = this.ctx.viewport.screenToCanvas(data.x, data.y);
-        const cleanData = ObjectPool.getPointerData(canvasPos.x, canvasPos.y, data.pressure, data.pointerType);
-        this.ctx.history.beginStroke('STROKE', this.id, cleanData.x, cleanData.y, cleanData.pressure, this.ctx.activeBrush);
-        this.ctx.activeBrush.beginStroke(this.ctx.engine.paintingContext, cleanData);
+        this.session.begin('STROKE', this.id, data);
     }
 
     public onPointerMove(data: PointerData) {
-        if (!this.drawing) return;
-        const canvasPos = this.ctx.viewport.screenToCanvas(data.x, data.y);
-        const cleanData = ObjectPool.getPointerData(canvasPos.x, canvasPos.y, data.pressure, data.pointerType);
-        this.ctx.history.addPoint(cleanData.x, cleanData.y, cleanData.pressure);
-        this.ctx.activeBrush.drawMove(this.ctx.engine.paintingContext, cleanData, true);
+        this.session.move(data);
     }
 
     public async onPointerUp(_data: PointerData) {
+<<<<<<< HEAD
+        await this.session.end();
+=======
         if (!this.drawing) return;
         this.drawing = false;
         if (this.ctx.activeBrush.profile.renderer === 'fill') this.ctx.engine.clearPaintingCanvas();
@@ -71,6 +67,7 @@ export class PencilTool implements ITool {
             this.ctx.history.enforceRamLimit();
         }
         ObjectPool.reset();
+>>>>>>> develop
     }
 }
 

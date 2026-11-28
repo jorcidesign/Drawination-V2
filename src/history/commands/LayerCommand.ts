@@ -1,4 +1,5 @@
 // src/history/commands/LayerCommand.ts
+import type { StampSink } from '../../core/render/gpu/StampSink';
 import type { ICommand } from './ICommand';
 import type { TimelineEvent, ActionType } from '../TimelineTypes';
 import type { StorageManager } from '../../storage/StorageManager';
@@ -21,7 +22,7 @@ export class LayerCommand implements ICommand {
 
     // No dibujan nada directamente, el CanvasRebuilder los salta
     // Su estado se procesa globalmente en computeTimelineState
-    public execute(_ctx: CanvasRenderingContext2D): void { }
+    public execute(_sink: StampSink): void { }
 
     public getRawData(): ArrayBuffer | null { return null; }
 }

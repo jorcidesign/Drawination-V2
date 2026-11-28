@@ -8,7 +8,12 @@ export class ToolManager {
     private tools: Map<string, ITool> = new Map();
     private _activeTool: ITool | null = null;
     private defaultToolId: string = '';
+<<<<<<< HEAD
+    /** Última herramienta activa antes del cambio actual. */
+    public previousToolId: string = '';
+=======
 
+>>>>>>> develop
     private eventBus: EventBus | null = null; // Guardamos referencia al bus
 
     public bootstrap(ctx: ToolContext, shortcuts: ShortcutManager) {
@@ -43,6 +48,9 @@ export class ToolManager {
                 this.defaultToolId = toolId;
             }
         });
+
+        // Herramientas momentáneas (cuentagotas) vuelven a la última herramienta fija
+        ctx.eventBus.on('REVERT_TOOL', () => this.revertTool());
 
         ctx.eventBus.on('GLOBAL_INTERRUPTION', () => {
             this.switchTool(this.defaultToolId, 'system_interruption');

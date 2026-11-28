@@ -3,7 +3,7 @@ import type { IBrushRenderer } from './IBrushRenderer';
 import type { IBrushProfile } from '../profiles/IBrushProfile';
 import type { BasePoint } from '../../../input/InputManager';
 import { ValueNoise2D } from '../../math/ValueNoise2D';
-import type { StrokePoint } from '../../io/BinarySerializer';
+import type { StampSink } from '../gpu/StampSink';
 import { BezierEasing } from '../../math/BezierEasing';
 // ─── Constantes internas del renderer ────────────────────────────────────────
 // No van en IBrushProfile porque no son parámetros de usuario.
@@ -182,9 +182,9 @@ export class PaintRenderer implements IBrushRenderer {
     //   5. LOD stride          → reduce cerdas activas según velocidad
     //   6. Batching por opacidad → N grupos × 1 ctx.stroke() vs 1 por cerda
     public stamp(
-        ctx: CanvasRenderingContext2D,
+        sink: StampSink,
         profile: IBrushProfile,
-        color: string,
+        _color: string,
         x: number,
         y: number,
         rawPressure: number
@@ -323,14 +323,11 @@ export class PaintRenderer implements IBrushRenderer {
             }
         }
 
-        ctx.strokeStyle = color;
-        ctx.lineCap = 'round';
-
+        // Cada cerda: moveTo(w) → quadraticCurveTo(cp, tip). Como cp es exactamente el
+        // punto medio entre w y tip, la curva es recta → una cápsula (lineCap 'round').
+        // Se conserva el grosor por grupo de opacidad del batching original.
         for (const group of groups) {
-            ctx.globalAlpha = group.opacity;
-            ctx.lineWidth = group.lineWidth;
-            ctx.beginPath();
-
+            const halfWidth = group.lineWidth / 2;
             for (const i of group.indices) {
                 const bristle = this.bristles[i];
                 const wx = wxArr[i];
@@ -341,13 +338,9 @@ export class PaintRenderer implements IBrushRenderer {
 
                 const tipX = wx + dir.x * bristleLength + perp.x * jitter;
                 const tipY = wy + dir.y * bristleLength + perp.y * jitter;
-                const cpX = wx + dir.x * bristleLength * 0.5 + perp.x * jitter * 0.5;
-                const cpY = wy + dir.y * bristleLength * 0.5 + perp.y * jitter * 0.5;
 
-                ctx.moveTo(wx, wy);
-                ctx.quadraticCurveTo(cpX, cpY, tipX, tipY);
+                sink.capsule(wx, wy, tipX, tipY, halfWidth, group.opacity);
             }
-            ctx.stroke();
         }
     }
 
@@ -356,6 +349,9 @@ export class PaintRenderer implements IBrushRenderer {
     public endStroke(): void {
         this.noiseTexture = null;
     }
+<<<<<<< HEAD
+}
+=======
 
     // Reconstrucción Two-Pass: evita que la opacidad del trazo se contamine con los píxeles del lienzo
     public rebuildStroke(ctx: CanvasRenderingContext2D, _profile: IBrushProfile, _color: string, _points: StrokePoint[], helpers: any): void {
@@ -372,3 +368,4 @@ export class PaintRenderer implements IBrushRenderer {
         offCtx.clearRect(0, 0, offCtx.canvas.width, offCtx.canvas.height);
     }
 }
+>>>>>>> develop

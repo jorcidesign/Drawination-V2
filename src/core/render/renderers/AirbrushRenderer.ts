@@ -1,12 +1,12 @@
 // src/core/render/renderers/AirbrushRenderer.ts
-import type { IBrushRenderer, RebuildHelpers } from './IBrushRenderer';
+import type { IBrushRenderer } from './IBrushRenderer';
 import type { IBrushProfile } from '../profiles/IBrushProfile';
 import type { BasePoint } from '../../../input/InputManager';
-import type { StrokePoint } from '../../io/BinarySerializer';
+import type { StampSink, TipSource } from '../gpu/StampSink';
 import { BezierEasing } from '../../math/BezierEasing';
 
 // ─── PRNG ─────────────────────────────────────────────────────────────────────
-// Usamos el generador determinista para asegurar que el Ctrl+Z sea idéntico 1:1
+// Generador determinista para asegurar que el Ctrl+Z sea idéntico 1:1
 class SimplePRNG {
     private s: number;
     constructor(seed: number) {
@@ -21,11 +21,9 @@ class SimplePRNG {
 export class AirbrushRenderer implements IBrushRenderer {
     private tipCanvas: HTMLCanvasElement;
     private tipCtx: CanvasRenderingContext2D;
+    private tipKey = '';
 
-    private lastColor: string = '';
-    private lastSize: number = 0;
-
-    // === PRNG dedicado para la rotación del trazo ===
+    // PRNG dedicado para la rotación del trazo
     private strokeRng: SimplePRNG;
 
     constructor() {
@@ -34,10 +32,14 @@ export class AirbrushRenderer implements IBrushRenderer {
         this.strokeRng = new SimplePRNG(1);
     }
 
+    public forceInvalidateTip(): void {
+        this.tipKey = '';
+    }
+
     public updateTip(profile: IBrushProfile, color: string): void {
-        if (color === this.lastColor && profile.baseSize === this.lastSize) return;
-        this.lastColor = color;
-        this.lastSize = profile.baseSize;
+        const key = `airbrush|${color}|${profile.baseSize}`;
+        if (key === this.tipKey) return;
+        this.tipKey = key;
 
         const size = Math.max(64, profile.baseSize * 2);
         this.tipCanvas.width = size;
@@ -82,6 +84,7 @@ export class AirbrushRenderer implements IBrushRenderer {
     }
 
     public beginStroke(_profile: IBrushProfile, _color: string, startPt: BasePoint): void {
+        // Semilla derivada de los valores cuantizados del BinarySerializer → determinista
         const qx = Math.round(startPt.x * 100);
         const qy = Math.round(startPt.y * 100);
         const qp = Math.round(startPt.pressure * 1023);
@@ -91,7 +94,7 @@ export class AirbrushRenderer implements IBrushRenderer {
     }
 
     public stamp(
-        ctx: CanvasRenderingContext2D,
+        sink: StampSink,
         profile: IBrushProfile,
         _color: string,
         x: number,
@@ -107,8 +110,7 @@ export class AirbrushRenderer implements IBrushRenderer {
         // 2. INTERPOLACIÓN DE TAMAÑO
         const sizeMin = profile.pressureSizeMin ?? 1.0;
         const sizeMax = profile.pressureSizeMax ?? 1.0;
-        const currentSizeMultiplier = sizeMin + (sizeMax - sizeMin) * mappedPressure;
-        const finalSize = Math.max(0.5, profile.baseSize * currentSizeMultiplier);
+        const finalSize = Math.max(0.5, profile.baseSize * (sizeMin + (sizeMax - sizeMin) * mappedPressure));
 
         // 3. INTERPOLACIÓN DE OPACIDAD
         const opMin = profile.pressureOpacityMin ?? 1.0;
@@ -119,40 +121,26 @@ export class AirbrushRenderer implements IBrushRenderer {
         const flowMin = profile.pressureFlowMin ?? 0.0;
         const flowMax = profile.pressureFlowMax ?? 1.0;
         const baseFlow = profile.baseFlow ?? profile.physics?.flow ?? 0.60;
-        const currentFlowMultiplier = flowMin + (flowMax - flowMin) * mappedPressure;
-        const dynamicFlow = baseFlow * currentFlowMultiplier;
+        const dynamicFlow = baseFlow * (flowMin + (flowMax - flowMin) * mappedPressure);
 
-        // 5. OPACIDAD FINAL
-        let rawOpacity = profile.baseOpacity * currentOpacityMultiplier * dynamicFlow;
-
-        // === EL ESCUDO ANTI-SOLARIZACIÓN DE 8-BITS ===
+        // 5. OPACIDAD FINAL + escudo anti-solarización de 8 bits
+        const rawOpacity = profile.baseOpacity * currentOpacityMultiplier * dynamicFlow;
         if (rawOpacity < 0.005) return;
         const stampOpacity = Math.max(0.025, Math.min(1, rawOpacity));
-
-        ctx.globalAlpha = stampOpacity;
 
         const halfSize = finalSize / 2;
         const angle = this.strokeRng.next() * Math.PI * 2;
 
-        ctx.save();
-        ctx.translate(x, y);
-        ctx.rotate(angle);
-
-        ctx.drawImage(
-            this.tipCanvas,
-            -halfSize,
-            -halfSize,
-            finalSize,
-            finalSize
-        );
-
-        ctx.restore();
+        const tip: TipSource = { key: this.tipKey, canvas: this.tipCanvas };
+        sink.tip(tip, x, y, halfSize, halfSize, angle, stampOpacity);
     }
 
     public endStroke(): void {
         // Renderizado puro, sin estado residual
     }
 
+<<<<<<< HEAD
+=======
     public rebuildStroke(ctx: CanvasRenderingContext2D, _profile: IBrushProfile, _color: string, _points: StrokePoint[], helpers: RebuildHelpers): void {
         const offCtx = helpers.getOffscreenCanvas(ctx.canvas.width, ctx.canvas.height);
 
@@ -167,6 +155,7 @@ export class AirbrushRenderer implements IBrushRenderer {
         offCtx.clearRect(0, 0, offCtx.canvas.width, offCtx.canvas.height);
     }
 
+>>>>>>> develop
     private hexToRgb(hex: string): string {
         const r = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
         return r

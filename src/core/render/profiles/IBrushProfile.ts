@@ -34,6 +34,10 @@ export interface IBrushProfile {
 
     textureType?: 'solid' | 'pencil-grain' | 'bristle-paint';
 
+    /** Grano de papel en el shader (0..1) y tamaño de celda (unidades de lienzo). */
+    paperGrain?: number;
+    paperGrainScale?: number;
+
     physics?: {
         bristleCount?: number;
         depletionRate?: number;

@@ -8,6 +8,7 @@ export class TopRightBar {
     private static stylesInjected = false;
 
     private layersBtn: IconButton;
+    private artboardBtn: IconButton;
 
     constructor(eventBus: EventBus) {
         TopRightBar.injectStyles();
@@ -27,13 +28,29 @@ export class TopRightBar {
         });
         this.layersBtn.mount(this.element);
 
+        // Moodboard: importar imágenes (también Drag & Drop y Ctrl+V)
+        const imageBtn = new IconButton({
+            icon: 'image',
+            title: 'Insertar imagen (o arrastra / pega)',
+            onClick: () => this.eventBus.emit('IMPORT_IMAGE')
+        });
+        imageBtn.mount(this.element);
+
+        // Artboard Flotante: editar marco de exportación
+        this.artboardBtn = new IconButton({
+            icon: 'artboard',
+            title: 'Artboard (A)',
+            onClick: () => this.eventBus.emit('SET_TOOL_ARTBOARD')
+        });
+        this.artboardBtn.mount(this.element);
+
         // Separador
         this.element.appendChild(this.createSeparator());
 
         // 2. Botón Descargar PNG
         const downloadImgBtn = new IconButton({
             icon: 'downloadImage',
-            title: 'Descargar PNG',
+            title: 'Descargar PNG del Artboard',
             onClick: () => this.eventBus.emit('DOWNLOAD_PNG')
         });
         downloadImgBtn.mount(this.element);
@@ -41,7 +58,7 @@ export class TopRightBar {
         // 3. Botón Descargar Video Timelapse
         const downloadVidBtn = new IconButton({
             icon: 'downloadVideo',
-            title: 'Descargar Timelapse (30s)',
+            title: 'Exportar video timelapse del Artboard',
             onClick: () => this.eventBus.emit('DOWNLOAD_VIDEO')
         });
         downloadVidBtn.mount(this.element);
@@ -65,6 +82,9 @@ export class TopRightBar {
         // === FIX: Escuchamos la "fuente única de verdad" del panel ===
         this.eventBus.on('LAYER_PANEL_STATE_CHANGED', (isOpen) => {
             this.layersBtn.setActive(isOpen);
+        });
+        this.eventBus.on('ACTIVE_TOOL_CHANGED', (toolId) => {
+            this.artboardBtn.setActive(toolId === 'artboard');
         });
     }
 
