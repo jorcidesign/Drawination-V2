@@ -1,6 +1,9 @@
 // src/history/commands/EraseCommand.ts
 import type { ICommand } from './ICommand';
+<<<<<<< HEAD
 import type { StampSink } from '../../core/render/gpu/StampSink';
+=======
+>>>>>>> develop
 import type { TimelineEvent } from '../TimelineTypes';
 import type { StorageManager } from '../../storage/StorageManager';
 import { BinarySerializer } from '../../core/io/BinarySerializer';

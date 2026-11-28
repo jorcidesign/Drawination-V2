@@ -88,8 +88,14 @@ export class BasicRenderer implements IBrushRenderer {
         return result ? `${parseInt(result[1], 16)}, ${parseInt(result[2], 16)}, ${parseInt(result[3], 16)}` : '0, 0, 0';
     }
 
+<<<<<<< HEAD
     public beginStroke(_profile: IBrushProfile, _color: string, startPt: BasePoint): void {
         this.stabilizer.reset(startPt);
+=======
+    // === Inicializamos el buffer al empezar a dibujar ===
+    public beginStroke(_profile: IBrushProfile, _color: string, startPt: BasePoint): void {
+        this.inputBuffer = [startPt];
+>>>>>>> develop
     }
 
     public transformInput(profile: IBrushProfile, data: BasePoint): BasePoint {
@@ -144,4 +150,31 @@ export class BasicRenderer implements IBrushRenderer {
     public endStroke(): void {
         this.stabilizer.reset();
     }
+<<<<<<< HEAD
 }
+=======
+
+    public rebuildStroke(ctx: CanvasRenderingContext2D, profile: IBrushProfile, _color: string, _points: StrokePoint[], helpers: any): void {
+        if (profile.blendMode === 'destination-out') {
+            // El borrador debe ir directo al contexto real para "comerse" los píxeles
+            ctx.save();
+            ctx.globalAlpha = 1.0;
+            ctx.globalCompositeOperation = 'source-over';
+            helpers.simulateDrawing(ctx);
+            ctx.restore();
+        } else {
+            // El lápiz normal usa Two-Pass para acumular opacidad limpiamente
+            const offCtx = helpers.getOffscreenCanvas(ctx.canvas.width, ctx.canvas.height);
+            helpers.simulateDrawing(offCtx);
+
+            ctx.save();
+            ctx.globalAlpha = 1.0;
+            ctx.globalCompositeOperation = 'source-over';
+            ctx.drawImage(offCtx.canvas, 0, 0);
+            ctx.restore();
+
+            offCtx.clearRect(0, 0, offCtx.canvas.width, offCtx.canvas.height);
+        }
+    }
+}
+>>>>>>> develop

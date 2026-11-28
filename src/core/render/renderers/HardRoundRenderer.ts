@@ -10,7 +10,11 @@ export class HardRoundRenderer implements IBrushRenderer {
     private stabilizer = new WeightedStabilizer();
 
     public beginStroke(_profile: IBrushProfile, _color: string, startPt: BasePoint): void {
+<<<<<<< HEAD
         this.stabilizer.reset(startPt);
+=======
+        this.inputBuffer = [startPt];
+>>>>>>> develop
     }
 
     public transformInput(profile: IBrushProfile, data: BasePoint): BasePoint {
@@ -45,4 +49,23 @@ export class HardRoundRenderer implements IBrushRenderer {
     public endStroke(): void {
         this.stabilizer.reset();
     }
+<<<<<<< HEAD
 }
+=======
+
+    // Reconstrucción Two-Pass (Aísla la superposición de opacidades)
+    public rebuildStroke(ctx: CanvasRenderingContext2D, _profile: IBrushProfile, _color: string, _points: StrokePoint[], helpers: any): void {
+        const offCtx = helpers.getOffscreenCanvas(ctx.canvas.width, ctx.canvas.height);
+
+        helpers.simulateDrawing(offCtx);
+
+        ctx.save();
+        ctx.globalAlpha = 1.0;
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.drawImage(offCtx.canvas, 0, 0);
+        ctx.restore();
+
+        offCtx.clearRect(0, 0, offCtx.canvas.width, offCtx.canvas.height);
+    }
+}
+>>>>>>> develop

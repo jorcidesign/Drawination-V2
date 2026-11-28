@@ -10,7 +10,11 @@ export class StylizedRenderer implements IBrushRenderer {
     private stabilizer = new WeightedStabilizer();
 
     public beginStroke(_profile: IBrushProfile, _color: string, startPt: BasePoint): void {
+<<<<<<< HEAD
         this.stabilizer.reset(startPt);
+=======
+        this.inputBuffer = [startPt];
+>>>>>>> develop
     }
 
     public transformInput(profile: IBrushProfile, data: BasePoint): BasePoint {
@@ -34,7 +38,28 @@ export class StylizedRenderer implements IBrushRenderer {
         this._drawTapered(sink, profile, points);
     }
 
+<<<<<<< HEAD
     private _drawTapered(sink: StampSink, profile: IBrushProfile, points: BasePoint[]): void {
+=======
+    // === FIX CRÍTICO: Aislar la simulación en el offCtx ===
+    public rebuildStroke(ctx: CanvasRenderingContext2D, profile: IBrushProfile, _color: string, _points: StrokePoint[], helpers: RebuildHelpers): void {
+        const offCtx = helpers.getOffscreenCanvas(ctx.canvas.width, ctx.canvas.height);
+
+        // Simular en el entorno aislado (aquí su endStroke hará clearRect sin dañar la capa real)
+        helpers.simulateDrawing(offCtx);
+
+        // Volcar el resultado final limpio
+        ctx.save();
+        ctx.globalAlpha = 1.0;
+        ctx.globalCompositeOperation = profile.blendMode;
+        ctx.drawImage(offCtx.canvas, 0, 0);
+        ctx.restore();
+
+        offCtx.clearRect(0, 0, offCtx.canvas.width, offCtx.canvas.height);
+    }
+
+    private _drawTapered(ctx: CanvasRenderingContext2D, profile: IBrushProfile, color: string, points: BasePoint[]): void {
+>>>>>>> develop
         if (points.length === 0) return;
         if (points.length === 1) {
             sink.circles([points[0].x, points[0].y, profile.baseSize / 2], profile.baseOpacity);
