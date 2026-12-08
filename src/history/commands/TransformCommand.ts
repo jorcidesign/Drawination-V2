@@ -23,6 +23,7 @@
 //   4. UndoRedoController aplica el undo histórico + rebuild
 //   5. cmd.onAfterUndo() → emite REFRESH para que el Handle actualice su bbox
 
+import type { StampSink } from '../../core/render/gpu/StampSink';
 import type { ICommand, CommandContext } from './ICommand';
 import type { TimelineEvent } from '../TimelineTypes';
 import type { StorageManager } from '../../storage/StorageManager';
@@ -47,7 +48,7 @@ export class TransformCommand implements ICommand {
 
     // No dibuja nada directamente: el rebuild lee las matrices de computeTimelineState
     // y las inyecta en cada comando vía getActiveCommands()
-    public execute(_ctx: CanvasRenderingContext2D): void { }
+    public execute(_sink: StampSink): void { }
 
     public getRawData(): ArrayBuffer | null { return null; }
 

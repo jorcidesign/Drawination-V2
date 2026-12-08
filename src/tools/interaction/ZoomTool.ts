@@ -2,6 +2,7 @@
 import type { ITool, ToolContext } from '../core/ITool';
 import type { PointerData } from '../../input/InputManager';
 import { ToolRegistry } from '../core/ToolRegistry';
+import { Cursors } from '../../ui/Cursors';
 
 export class ZoomTool implements ITool {
     public readonly id = 'zoom';
@@ -16,7 +17,7 @@ export class ZoomTool implements ITool {
     public isBusy() { return this.zooming; }
 
     public onActivate() {
-        this.ctx.engine.container.style.cursor = 'zoom-in';
+        this.ctx.engine.container.style.cursor = Cursors.zoomIn;
     }
 
     public onDeactivate() {
@@ -28,12 +29,14 @@ export class ZoomTool implements ITool {
         this.lastX = data.x;
         this.anchorX = data.x;
         this.anchorY = data.y;
-        this.ctx.engine.container.style.cursor = 'ew-resize';
+        this.ctx.engine.container.style.cursor = Cursors.zoomIn;
     }
 
     public onPointerMove(data: PointerData) {
         if (!this.zooming) return;
         const dx = data.x - this.lastX;
+        // Cursor según la dirección del arrastre: derecha acerca, izquierda aleja
+        if (dx !== 0) this.ctx.engine.container.style.cursor = dx > 0 ? Cursors.zoomIn : Cursors.zoomOut;
         const scaleFactor = Math.exp(dx * 0.005);
         this.ctx.viewport.zoomBy(scaleFactor, this.anchorX, this.anchorY);
         this.lastX = data.x;
@@ -41,7 +44,7 @@ export class ZoomTool implements ITool {
 
     public onPointerUp(_data: PointerData) {
         this.zooming = false;
-        this.ctx.engine.container.style.cursor = 'zoom-in';
+        this.ctx.engine.container.style.cursor = Cursors.zoomIn;
     }
 }
 

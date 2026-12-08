@@ -15,6 +15,7 @@
 import type { StorageManager } from '../../storage/StorageManager';
 import type { BoundingBox } from '../../core/math/BoundingBox';
 import type { ActionType } from '../../history/TimelineTypes';
+import type { StampSink } from '../../core/render/gpu/StampSink';
 
 // ToolContext reducido — solo lo que los comandos necesitan para sus side-effects
 // No importamos ToolContext completo para evitar dependencia circular
@@ -24,9 +25,8 @@ export interface IEngineForCommands {
     readonly width: number;
     readonly height: number;
     readonly container: HTMLElement;
-    clearActiveLayer(): void;
-    clearPaintingCanvas(): void;
-    getActiveLayerContext(): CanvasRenderingContext2D;
+    activeLayerIndex: number;
+    requestRender(): void;
 }
 
 export interface CommandContext {
@@ -51,7 +51,9 @@ export interface ICommand {
     loadDataIfNeeded(storage: StorageManager): Promise<void>;
 
     // Dibuja en el contexto dado — usado por CanvasRebuilder y TimelapsePlayer
-    execute(ctx: CanvasRenderingContext2D): void;
+    // V1: reproduce la geometría LOCAL del comando sobre un StampSink (GPU).
+    // La matriz `transform` NO se aplica aquí: el renderer la usa como matriz de modelo.
+    execute(sink: StampSink): void;
 
     // Acceso directo al buffer binario — para debug y timelapse
     getRawData(): ArrayBuffer | null;

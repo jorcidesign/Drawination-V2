@@ -1,13 +1,15 @@
 // src/tools/interaction/transform/TransformContextActions.ts
 import type { ToolContext } from '../../core/ITool';
-import type { ClonePayload } from '../../../history/TimelineTypes';
+import type { ClonePayload, ZOrderAction } from '../../../history/TimelineTypes';
+import { applyZOrder } from '../../../history/computeTimelineState';
 import { DiagnosticsService } from '../../../history/DiagnosticsService';
 import { TransformGestureHandler } from './TransformGestureHandler';
 
 export class TransformContextActions {
 
     private ctx: ToolContext;
-    public onSandboxNeedsRegen: (() => Promise<void>) | null = null;
+    /** Se invoca tras un cambio que altera la geometría de la selección (flip). */
+    public onSelectionChanged: (() => Promise<void>) | null = null;
 
     constructor(ctx: ToolContext) {
         this.ctx = ctx;
@@ -54,7 +56,27 @@ export class TransformContextActions {
         this.ctx.selection.setBbox(newBbox);
 
         await this.ctx.rebuilder.rebuild(this.ctx.activeBrush);
-        await this.onSandboxNeedsRegen?.();
+        await this.onSelectionChanged?.();
+    }
+
+    // ── Organizar (z-order) ───────────────────────────────────────────────
+    /** Devuelve false si el orden no cambiaría (no se registra evento vacío). */
+    public async zOrder(action: ZOrderAction): Promise<boolean> {
+        if (!this.ctx.selection.hasSelection()) return false;
+        const targetIds = Array.from(this.ctx.selection.selectedIds);
+
+        // Ensayo en seco: si el orden no cambia no se registra un evento vacío
+        // (push() vaciaría además la pila de Redo).
+        const state = this.ctx.history.getState();
+        const trial = state.active.slice();
+        applyZOrder(trial, new Set(targetIds), action, state.layerRoute);
+        if (trial.every((e, i) => e === state.active[i])) return false;
+
+        const event = this.ctx.history.commitZOrder(targetIds, action, this.ctx.engine.activeLayerIndex);
+        await this.ctx.storage.saveEvent(event);
+        event.isSaved = true;
+        await this.ctx.rebuilder.rebuild(this.ctx.activeBrush);
+        return true;
     }
 
     // ── DUPLICATE atómico ─────────────────────────────────────────────────
@@ -74,7 +96,7 @@ export class TransformContextActions {
         if (!this.ctx.selection.hasSelection()) return [];
 
         const targetIds = Array.from(this.ctx.selection.selectedIds);
-        const { active, transforms } = this.ctx.history.getState();
+        const { active, transforms, dataOverrides } = this.ctx.history.getState();
         const newIds: string[] = [];
         const clonePayloads: ClonePayload[] = [];
 
@@ -86,7 +108,10 @@ export class TransformContextActions {
 
             // Asegurar que tenemos los datos binarios
             if (!ev.data) ev.data = await this.ctx.storage.loadEventData(id);
-            if (!ev.data) {
+            // Un trazo deformado con Nudge se duplica con sus puntos efectivos
+            const override = dataOverrides.get(id);
+            const data = override?.data ?? ev.data;
+            if (!data) {
                 DiagnosticsService.logDuplicate('missing_data', id);
                 continue;
             }
@@ -117,9 +142,9 @@ export class TransformContextActions {
                 color: ev.color,
                 size: ev.size,
                 opacity: ev.opacity,
-                data: ev.data,
+                data,
                 matrix,
-                bbox: ev.bbox, // bbox original sin proyectar
+                bbox: override?.bbox ?? ev.bbox, // bbox local sin proyectar
             });
         }
 

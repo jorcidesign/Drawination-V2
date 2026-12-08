@@ -79,10 +79,14 @@ export class HelpBar {
         this.barInner.innerHTML = '';
         this.element.classList.add('visible');
 
-        const actions: { id: string, icon: keyof typeof Icons, label: string, event: any, danger?: boolean }[] = [
+        const actions: { id: string, icon: keyof typeof Icons, label: string, event: any, payload?: any, danger?: boolean }[] = [
             { id: 'dup', icon: 'duplicate', label: 'Duplicar Selección', event: 'SELECTION_DUPLICATE' },
             { id: 'fliph', icon: 'flipH', label: 'Espejo Horizontal', event: 'SELECTION_FLIP_H' },
             { id: 'flipv', icon: 'flipV', label: 'Espejo Vertical', event: 'SELECTION_FLIP_V' },
+            { id: 'zfront', icon: 'zFront', label: 'Traer al frente (Ctrl+Shift+])', event: 'SELECTION_ZORDER', payload: 'front' },
+            { id: 'zfwd', icon: 'zForward', label: 'Adelantar 1 nivel (Ctrl+])', event: 'SELECTION_ZORDER', payload: 'forward' },
+            { id: 'zbwd', icon: 'zBackward', label: 'Atrasar 1 nivel (Ctrl+[)', event: 'SELECTION_ZORDER', payload: 'backward' },
+            { id: 'zback', icon: 'zBack', label: 'Enviar al fondo (Ctrl+Shift+[)', event: 'SELECTION_ZORDER', payload: 'back' },
             { id: 'del', icon: 'trash', label: 'Eliminar Selección', event: 'SELECTION_DELETE', danger: true },
         ];
 
@@ -92,7 +96,7 @@ export class HelpBar {
                 icon: action.icon,
                 title: action.label, // El texto ahora vive en el tooltip nativo
                 variant: action.danger ? 'danger' : 'default',
-                onClick: () => this.eventBus.emit(action.event)
+                onClick: () => this.eventBus.emit(action.event, action.payload)
             });
 
             btn.mount(this.barInner);
