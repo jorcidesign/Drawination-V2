@@ -38,6 +38,7 @@ export class BrushToolbar {
     private readonly eraserTools: ToolDef[] = [
         { id: 'eraser', icon: 'eraser', title: 'Borrador Duro (E)', eventToEmit: 'SET_TOOL_ERASER', isBrush: false },
         { id: 'vector-eraser', icon: 'vectorEraser', title: 'Borrador Vectorial (⇧E)', eventToEmit: 'SET_TOOL_VECTOR_ERASER', isBrush: false },
+        { id: 'nudge', icon: 'nudge', title: 'Empuje vectorial (N) · [ ] radio', eventToEmit: 'SET_TOOL_NUDGE', isBrush: false },
     ];
 
     private readonly profileEventToToolId: Record<string, string> = {
@@ -51,6 +52,7 @@ export class BrushToolbar {
         'SET_PROFILE_FILL': 'solid-fill',
         'SET_TOOL_ERASER': 'eraser',
         'SET_TOOL_VECTOR_ERASER': 'vector-eraser',
+        'SET_TOOL_NUDGE': 'nudge',
     };
 
     constructor(eventBus: EventBus) {

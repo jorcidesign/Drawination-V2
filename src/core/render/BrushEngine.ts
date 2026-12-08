@@ -1,8 +1,16 @@
 // src/core/render/BrushEngine.ts
+//
+// Orquesta perfiles + renderers. El muestreo por longitud de arco (leftoverDistance),
+// el suavizado de presión y el estado por herramienta se conservan 1:1 respecto a la
+// versión Canvas2D; lo único que cambia es el destino: un StampSink (geometría GPU).
+
 import type { BasePoint } from '../../input/InputManager';
 import type { StrokePoint } from '../io/BinarySerializer';
 import type { IBrushProfile } from './profiles/IBrushProfile';
 import type { IBrushRenderer } from './renderers/IBrushRenderer';
+import type { StampSink } from './gpu/StampSink';
+import { NULL_SINK } from './gpu/StampSink';
+import { StrokeGeometry } from './gpu/StrokeGeometry';
 
 import { BasicRenderer } from './renderers/BasicRenderer';
 import { FillRenderer } from './renderers/FillRenderer';
@@ -27,11 +35,6 @@ export class BrushEngine {
 
     private renderers: Map<string, IBrushRenderer> = new Map();
 
-    // Canvas offscreen reutilizable para reproduceStroke two-pass.
-    // Se redimensiona solo si hace falta — evita allocaciones por trazo.
-    private _offscreen: HTMLCanvasElement | null = null;
-    private _offscreenCtx: CanvasRenderingContext2D | null = null;
-
     constructor(initialProfile: IBrushProfile) {
         this.profile = { ...initialProfile };
         this.lastDrawingProfile = { ...initialProfile };
@@ -52,37 +55,6 @@ export class BrushEngine {
         const renderer = this.renderers.get(this.profile.renderer);
         if (!renderer) throw new Error(`Renderer ${this.profile.renderer} no encontrado`);
         return renderer;
-    }
-
-    // Pinceles que necesitan two-pass en el rebuild (igual que en live drawing).
-    // En live usan paintingCanvas → commit. En rebuild necesitan su propio
-    // offscreen temporal para que los stamps no interactúen con píxeles
-    // ya existentes de otros trazos en el activeLayerContext.
-    // private _needsTwoPass(): boolean {
-    //     const r = this.profile.renderer;
-
-    //     // El eraser usa blendMode='destination-out'. En two-pass, los stamps
-    //     // van al offscreen (fondo transparente) y el drawImage final no borra
-    //     // nada del layer real — destination-out sobre transparente es no-op.
-    //     // Debe ir directo al ctx, igual que 'ink'.
-    //     if (this.profile.blendMode === 'destination-out') return false;
-
-    //     return r === 'airbrush' || r === 'hard-round' || r === 'basic' || r === 'charcoal' || r === 'paint';
-    // }
-
-    private _getOffscreen(width: number, height: number): CanvasRenderingContext2D {
-        if (!this._offscreen) {
-            this._offscreen = document.createElement('canvas');
-            this._offscreen.width = width;
-            this._offscreen.height = height;
-            this._offscreenCtx = this._offscreen.getContext('2d')!;
-        } else if (this._offscreen.width !== width || this._offscreen.height !== height) {
-            this._offscreen.width = width;
-            this._offscreen.height = height;
-        } else {
-            this._offscreenCtx!.clearRect(0, 0, width, height);
-        }
-        return this._offscreenCtx!;
     }
 
     public useProfile(baseProfile: IBrushProfile) {
@@ -132,23 +104,32 @@ export class BrushEngine {
         renderer.updateTip?.(this.profile, this.color);
     }
 
-    public beginStroke(ctx: CanvasRenderingContext2D, data: BasePoint): void {
+    /** true si el perfil activo borra (destination-out). */
+    public isErasing(profile: IBrushProfile = this.profile): boolean {
+        return profile.blendMode === 'destination-out';
+    }
+
+    public beginStroke(sink: StampSink, data: BasePoint): void {
         this.lastPoint = { ...data };
         this.points = [data];
         this.leftoverDistance = 0;
 
         const renderer = this.getRenderer();
+        renderer.updateTip?.(this.profile, this.color);
         renderer.beginStroke(this.profile, this.color, data);
+
+        // Grano de papel: propiedad del sink GPU (live y reproducción usan la misma)
+        if (sink instanceof StrokeGeometry) {
+            sink.grain = this.profile.paperGrain ?? 0;
+            sink.grainScale = this.profile.paperGrainScale ?? 1.6;
+        }
 
         if (this.profile.renderer === 'fill') return;
 
-        ctx.save();
-        ctx.globalCompositeOperation = this.profile.blendMode;
-        renderer.stamp(ctx, this.profile, this.color, data.x, data.y, data.pressure);
-        ctx.restore();
+        renderer.stamp(sink, this.profile, this.color, data.x, data.y, data.pressure);
     }
 
-    public drawMove(ctx: CanvasRenderingContext2D, rawData: BasePoint, isLivePreview: boolean = false): void {
+    public drawMove(sink: StampSink, rawData: BasePoint, isLivePreview: boolean = false): void {
         if (!this.lastPoint) return;
 
         const renderer = this.getRenderer();
@@ -156,7 +137,7 @@ export class BrushEngine {
 
         this.points.push(data);
         if (renderer.drawMoveLive && isLivePreview) {
-            renderer.drawMoveLive(ctx, this.profile, this.color, this.points);
+            renderer.drawMoveLive(sink, this.profile, this.color, this.points);
             return;
         }
 
@@ -173,34 +154,33 @@ export class BrushEngine {
 
         let traveled = step - this.leftoverDistance;
 
-        if (traveled <= distance) {
-            ctx.save();
-            ctx.globalCompositeOperation = this.profile.blendMode;
-            while (traveled <= distance) {
-                const t = distance > 0 ? traveled / distance : 0;
-                const stampX = this.lastPoint.x + dx * t;
-                const stampY = this.lastPoint.y + dy * t;
-                const stampP = this.lastPoint.pressure + (currentPressure - this.lastPoint.pressure) * t;
-                renderer.stamp(ctx, this.profile, this.color, stampX, stampY, stampP);
-                traveled += step;
-            }
-            ctx.restore();
+        while (traveled <= distance) {
+            const t = distance > 0 ? traveled / distance : 0;
+            const stampX = this.lastPoint.x + dx * t;
+            const stampY = this.lastPoint.y + dy * t;
+            const stampP = this.lastPoint.pressure + (currentPressure - this.lastPoint.pressure) * t;
+            renderer.stamp(sink, this.profile, this.color, stampX, stampY, stampP);
+            traveled += step;
         }
 
         this.leftoverDistance = distance - (traveled - step);
         this.lastPoint = { ...data, pressure: currentPressure };
     }
 
-    public endStroke(ctx?: CanvasRenderingContext2D): void {
+    public endStroke(sink?: StampSink): void {
         const renderer = this.getRenderer();
-        if (ctx) renderer.endStroke(ctx, this.profile, this.color, this.points);
+        renderer.endStroke(sink ?? NULL_SINK, this.profile, this.color, this.points);
         this.lastPoint = null;
         this.points = [];
         this.leftoverDistance = 0;
     }
 
+    /**
+     * Reproduce un trazo histórico (perfil/color/tamaño/opacidad del evento) sobre
+     * un sink. Usado por GeometryCache para construir la geometría GPU de cada trazo.
+     */
     public reproduceStroke(
-        ctx: CanvasRenderingContext2D,
+        sink: StampSink,
         actionProfile: IBrushProfile,
         actionColor: string,
         actionSize: number,
@@ -211,6 +191,9 @@ export class BrushEngine {
 
         const prevColor = this.color;
         const prevProfile = this.profile;
+        const prevPoints = this.points;
+        const prevLast = this.lastPoint;
+        const prevLeftover = this.leftoverDistance;
 
         this.profile = { ...actionProfile, baseSize: actionSize, baseOpacity: actionOpacity };
         this.color = actionColor;
@@ -219,33 +202,17 @@ export class BrushEngine {
         renderer.forceInvalidateTip?.();
         renderer.updateTip?.(this.profile, this.color);
 
-        // ── INVERSIÓN DE CONTROL ─────────────────────────────────────────────
-        // Le pasamos las herramientas al renderer para que él decida cómo redibujar.
-        const helpers = {
-            getOffscreenCanvas: (w: number, h: number) => this._getOffscreen(w, h),
-            simulateDrawing: (targetCtx: CanvasRenderingContext2D) => {
-                this.beginStroke(targetCtx, decodedPoints[0]);
-                for (let i = 1; i < decodedPoints.length; i++) {
-                    this.drawMove(targetCtx, decodedPoints[i], false);
-                }
-                this.endStroke(targetCtx);
-            }
-        };
-
-        if (renderer.rebuildStroke) {
-            renderer.rebuildStroke(ctx, this.profile, this.color, decodedPoints, helpers);
-        } else {
-            // Fallback por defecto (One-Pass puro) si un renderer no define estrategia
-            ctx.save();
-            ctx.globalAlpha = 1.0;
-            ctx.globalCompositeOperation = 'source-over';
-            helpers.simulateDrawing(ctx);
-            ctx.restore();
+        this.beginStroke(sink, decodedPoints[0]);
+        for (let i = 1; i < decodedPoints.length; i++) {
+            this.drawMove(sink, decodedPoints[i], false);
         }
-        // ─────────────────────────────────────────────────────────────────────
+        this.endStroke(sink);
 
         this.profile = prevProfile;
         this.color = prevColor;
+        this.points = prevPoints;
+        this.lastPoint = prevLast;
+        this.leftoverDistance = prevLeftover;
 
         renderer.forceInvalidateTip?.();
         this.getRenderer().updateTip?.(this.profile, this.color);

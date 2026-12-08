@@ -10,6 +10,7 @@
 // NOTA: La visibilidad real la gestiona computeTimelineState() via hiddenIds.
 //       Este comando solo dispara side-effects de UI post undo/redo.
 
+import type { StampSink } from '../../core/render/gpu/StampSink';
 import type { ICommand, CommandContext } from './ICommand';
 import type { TimelineEvent } from '../TimelineTypes';
 import type { StorageManager } from '../../storage/StorageManager';
@@ -34,7 +35,7 @@ export class HideCommand implements ICommand {
 
     // HIDE no dibuja nada en el canvas — computeTimelineState() lo excluye
     // de active[] via hiddenIds, y el rebuild simplemente no lo dibuja
-    public execute(_ctx: CanvasRenderingContext2D): void { }
+    public execute(_sink: StampSink): void { }
 
     public getRawData(): ArrayBuffer | null { return null; }
 

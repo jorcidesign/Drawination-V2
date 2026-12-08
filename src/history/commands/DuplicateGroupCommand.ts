@@ -16,6 +16,7 @@
 //   onAfterRedo()   → selecciona los clones en el TransformHandle
 
 import type { ICommand, CommandContext } from './ICommand';
+import type { StampSink } from '../../core/render/gpu/StampSink';
 import type { TimelineEvent } from '../TimelineTypes';
 import type { StorageManager } from '../../storage/StorageManager';
 import type { BrushEngine } from '../../core/render/BrushEngine';
@@ -43,38 +44,18 @@ export class DuplicateGroupCommand implements ICommand {
         // No hay IDs de IDB separados que cargar.
     }
 
-    public execute(ctx: CanvasRenderingContext2D): void {
+    // Los clones se expanden como eventos STROKE sintéticos en computeTimelineState,
+    // cada uno con su matriz; el renderer los dibuja individualmente. Este execute
+    // reproduce la geometría local de todos los clones (útil para miniaturas/depuración).
+    public execute(sink: StampSink): void {
         const payloads = this.event.clonePayloads;
         if (!payloads || payloads.length === 0) return;
 
         for (const payload of payloads) {
             if (!payload.data) continue;
-
             const pts = BinarySerializer.decode(payload.data);
-            const historicalProfile =
-                ProfileRegistry[payload.profileId] || this.brush.profile;
-
-            ctx.save();
-
-            // Aplicar transform del clon si existe
-            if (payload.matrix) {
-                ctx.transform(
-                    payload.matrix[0], payload.matrix[1],
-                    payload.matrix[2], payload.matrix[3],
-                    payload.matrix[4], payload.matrix[5],
-                );
-            }
-
-            this.brush.reproduceStroke(
-                ctx,
-                historicalProfile,
-                payload.color,
-                payload.size,
-                payload.opacity,
-                pts,
-            );
-
-            ctx.restore();
+            const historicalProfile = ProfileRegistry[payload.profileId] || this.brush.profile;
+            this.brush.reproduceStroke(sink, historicalProfile, payload.color, payload.size, payload.opacity, pts);
         }
     }
 
